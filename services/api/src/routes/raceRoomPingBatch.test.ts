@@ -17,7 +17,21 @@ async function createPaidActiveRoom(
   app: ReturnType<typeof buildApp>,
   ownerToken: string,
   // Started long ago, so only the 48 h backlog limit applies in these route tests.
-  raceStartAt = "2026-05-12T16:00:00.000Z"
+  raceStartAt = "2026-05-12T16:00:00.000Z",
+  // Start and finish ~1.1 km apart on a straight route, unless a test needs another course.
+  layout: {
+    checkpoints: Array<{ id: string; latitude: number; longitude: number; tags?: string[] }>;
+    route: Array<{ latitude: number; longitude: number }>;
+  } = {
+    checkpoints: [
+      { id: "cp0", latitude: 42.0, longitude: -70.0 },
+      { id: "cp1", latitude: 42.01, longitude: -70.0 }
+    ],
+    route: [
+      { latitude: 42.0, longitude: -70.0 },
+      { latitude: 42.01, longitude: -70.0 }
+    ]
+  }
 ): Promise<string> {
   const create = await app.inject({
     method: "POST",
@@ -38,16 +52,8 @@ async function createPaidActiveRoom(
     method: "PUT",
     url: `/race-rooms/${roomId}/course`,
     payload: {
-      course: {
-        checkpoints: [
-          { id: "cp0", latitude: 42.0, longitude: -70.0 },
-          { id: "cp1", latitude: 42.01, longitude: -70.0 }
-        ]
-      },
-      routeOverlayLayer: lineStringRouteOverlayForCheckpoints([
-        { latitude: 42.0, longitude: -70.0 },
-        { latitude: 42.01, longitude: -70.0 }
-      ]),
+      course: { checkpoints: layout.checkpoints },
+      routeOverlayLayer: lineStringRouteOverlayForCheckpoints(layout.route),
       plannedPaceSecondsPerKm: 720,
       raceStartAt
     },
@@ -351,6 +357,58 @@ test("crossing the finish records one finished effort with its stops", async () 
   const [history] = await getCourseHistoryEvents([`crewcue:${roomId}`]);
   assert.equal(history?.usage, "product");
   assert.equal(history?.event.efforts.length, 1);
+  await app.close();
+});
+
+test("with no finish waypoint, passing the last aid is not the finish; the route's end is", async () => {
+  const { listFinishedEfforts, resetFinishedEffortsForTests } = await import("../lib/finishedEffortStore.js");
+  resetFinishedEffortsForTests();
+  const app = buildApp();
+  await app.ready();
+  const token = app.jwt.sign(buildClaims("owner-user"));
+  // A ~2.2 km route whose checkpoints stop at an aid station halfway (a file with no finish waypoint).
+  const roomId = await createPaidActiveRoom(app, token, undefined, {
+    checkpoints: [
+      { id: "cp0", latitude: 42.0, longitude: -70.0 },
+      { id: "aid", latitude: 42.01, longitude: -70.0, tags: ["aid"] }
+    ],
+    route: [
+      { latitude: 42.0, longitude: -70.0 },
+      { latitude: 42.02, longitude: -70.0 }
+    ]
+  });
+  // A sample every minute, ~111 m north each: the aid at sample 10, the route's end at sample 20.
+  const end = Date.now() - 60_000;
+  const points = Array.from({ length: 23 }, (_, i) => ({
+    latitude: 42.0 + Math.min(i, 20) * 0.001,
+    longitude: -70.0,
+    recordedAt: new Date(end - (22 - i) * 60_000).toISOString()
+  }));
+  const pastAid = (await postBatch(app, roomId, token, { points: points.slice(0, 13) })).json() as AthletePingBatchResponse;
+  assert.equal(pastAid.acceptedCount, 13);
+  assert.deepEqual(
+    (await listFinishedEfforts()).filter((e) => e.roomId === roomId),
+    [],
+    "past the last aid, a kilometre short of the line, the runner has not finished"
+  );
+  const toEnd = (await postBatch(app, roomId, token, { points: points.slice(13) })).json() as AthletePingBatchResponse;
+  assert.equal(toEnd.acceptedCount, 10);
+  const efforts = (await listFinishedEfforts()).filter((e) => e.roomId === roomId);
+  assert.equal(efforts.length, 1);
+  const reachedEndAt = Date.parse(points[20]!.recordedAt);
+  assert.equal(
+    efforts[0]!.actualFinishSeconds,
+    (reachedEndAt - Date.parse("2026-05-12T16:00:00.000Z")) / 1000,
+    "the finish is the first sample at the route's end, not the newest one of the upload"
+  );
+  assert.equal(efforts[0]!.finishedAt, new Date(reachedEndAt).toISOString());
+  // Its course history ends at the route's end, with the aid as an aid.
+  const { getCourseHistoryEvents } = await import("../lib/courseHistory/store.js");
+  const [history] = await getCourseHistoryEvents([`crewcue:${roomId}`]);
+  assert.deepEqual(history?.event.checkpoints.map((cp) => cp.id), ["cp0", "aid", "finish"]);
+  const splits = history?.event.efforts[0]?.splits ?? [];
+  assert.deepEqual(splits.map((split) => split.checkpointId), ["aid", "finish"]);
+  assert.equal(splits[1]!.inSeconds, (reachedEndAt - Date.parse("2026-05-12T16:00:00.000Z")) / 1000);
   await app.close();
 });
 

@@ -56,6 +56,7 @@ import {
   hasUsableBaselineTrack,
   nextVisitIndex,
   type ProjectionPing,
+  reachesRouteEnd,
   type LiveRatioAccumulator,
   type ProjectionPreviousState,
   recomputeRaceProjection
@@ -4835,6 +4836,8 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
           }
         : null;
       let core: RaceRoomProjectionCore | undefined;
+      // The first sample at the route's end: the finish of a course with no finish checkpoint.
+      let reachedRouteEndAt: string | undefined;
       for (const sample of samples) {
         const ping = {
           pingId: sample.pingId,
@@ -4853,6 +4856,12 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
           routeMetricPoints,
           canonicalCourseLengthMeters: room.courseDistanceMeters
         });
+        if (
+          reachedRouteEndAt === undefined &&
+          reachesRouteEnd(snapshot?.lastProgressMeters, next.projection.progressMeters, next.projection.courseLengthMeters)
+        ) {
+          reachedRouteEndAt = ping.recordedAt;
+        }
         core = next.projection;
         snapshot = next.state;
         previousPing = ping;
@@ -4867,7 +4876,7 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
         if (cohort) enrichedCore = blendWithCohort(enrichedCore, cohort, Date.parse(raceAnchor));
       }
       const newest = samples[samples.length - 1]!;
-      if (justFinished(prev?.splitCrossedAt, enrichedCore, room.course)) {
+      if (justFinished(prev, enrichedCore, room.course, reachedRouteEndAt)) {
         // First crossing of the finish: keep what this race says about the plan, stops and slowdown.
         try {
           const effort = buildFinishedEffort({
@@ -4877,7 +4886,8 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
             core: enrichedCore,
             routeMetricPoints,
             raceAnchorIso: raceAnchor,
-            plannedPaceSecondsPerKm: room.plannedPaceSecondsPerKm
+            plannedPaceSecondsPerKm: room.plannedPaceSecondsPerKm,
+            ...(reachedRouteEndAt ? { reachedRouteEndAt } : {})
           });
           if (effort) {
             await recordFinishedEffort(effort);
