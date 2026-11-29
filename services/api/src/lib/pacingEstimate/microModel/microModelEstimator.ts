@@ -235,7 +235,11 @@ export function estimatePacingMicroModelWithArtifacts(
     const plannedFinish = interpolateFinish(sims.expected, courseDistance, checkpoints, finishAt);
     const distanceOf = new Map(checkpoints.map((cp) => [cp.id, cp.distanceMetersFromStart as number]));
     const elapsed = cohortPlanElapsed(cohort, plannedFinish);
-    const anchors = cohort.checkpointIds.map((id, i) => ({ distanceMeters: distanceOf.get(id) ?? 0, elapsedSeconds: elapsed[i]! }));
+    // A course with no finish checkpoint has its finish at the route's end, which is no checkpoint.
+    const anchors = cohort.checkpointIds.map((id, i) => ({
+      distanceMeters: distanceOf.get(id) ?? (i === cohort.checkpointIds.length - 1 ? courseDistance : cohort.distancesMeters[i] ?? 0),
+      elapsedSeconds: elapsed[i]!
+    }));
     sims.expected = { ...sims.expected, distanceElapsedCurve: reshapeCurve(sims.expected.distanceElapsedCurve, anchors) };
   }
   const expectedElapsedByCp = elapsedAtCheckpoints(sims.expected, checkpoints);

@@ -12,6 +12,7 @@
  */
 import type { RaceCourse, RaceCourseCheckpoint } from "@crewcue/contracts";
 import { geodesicDistanceMeters } from "@crewcue/map-core";
+import { finishCheckpointIndex, routeEndFinishRowId } from "../raceProjection.js";
 import type { CourseHistoryEvent } from "./format.js";
 import type { StoredCourseHistoryEvent } from "./store.js";
 
@@ -28,18 +29,38 @@ function roomLength(course: RaceCourse): number {
     Math.max(0, ...course.checkpoints.map((cp) => cp.distanceMetersFromStart ?? 0));
 }
 
-/** Room checkpoint id → event checkpoint id, for every room checkpoint that maps. */
+/**
+ * The room's finish by the projection's finish rule (`finishCheckpointIndex`): its finish
+ * checkpoint's index, or -1 when its checkpoints stop short of the route's end (no finish
+ * waypoint). There the finish is the route's end, keyed `routeEndId` (`routeEndFinishRowId`), and
+ * the last checkpoint is an aid station like the others.
+ */
+export function roomFinish(course: RaceCourse): { index: number; routeEndId?: string; lengthMeters: number } {
+  const lengthMeters = roomLength(course);
+  const index = finishCheckpointIndex(course.checkpoints, lengthMeters);
+  const routeEndId = index < 0 && lengthMeters > 0 ? routeEndFinishRowId(course.checkpoints, lengthMeters) : undefined;
+  return { index, lengthMeters, ...(routeEndId !== undefined ? { routeEndId } : {}) };
+}
+
+/**
+ * Room checkpoint id → event checkpoint id, for every room checkpoint that maps. The event's start
+ * and finish map to the room's start and finish, and to nothing else. A room with no finish
+ * checkpoint maps the event's finish to its route's end (`roomFinish`'s `routeEndId`).
+ */
 export function mapCheckpoints(course: RaceCourse, event: CourseHistoryEvent): Map<string, string> {
   const out = new Map<string, string>();
+  const eventStart = event.checkpoints[0]!.id;
+  const eventFinish = event.checkpoints[event.checkpoints.length - 1]!.id;
   const eventLength = event.checkpoints[event.checkpoints.length - 1]!.distanceMeters;
   const length = roomLength(course);
-  const used = new Set<string>();
+  const finish = roomFinish(course);
+  const used = new Set<string>([eventStart, eventFinish]);
   course.checkpoints.forEach((cp, index) => {
     const candidates = event.checkpoints.filter((e) => !used.has(e.id));
     let match: string | undefined;
     // Start and finish map to start and finish.
-    if (index === 0) match = event.checkpoints[0]!.id;
-    else if (index === course.checkpoints.length - 1) match = event.checkpoints[event.checkpoints.length - 1]!.id;
+    if (index === 0) match = eventStart;
+    else if (index === finish.index) match = eventFinish;
     if (!match) {
       const located = candidates
         .filter((e) => e.latitude !== undefined && e.longitude !== undefined)
@@ -62,11 +83,15 @@ export function mapCheckpoints(course: RaceCourse, event: CourseHistoryEvent): M
       used.add(match);
     }
   });
+  if (finish.routeEndId !== undefined) {
+    out.set(finish.routeEndId, eventFinish);
+  }
   return out;
 }
 
 function aidCheckpoints(course: RaceCourse): RaceCourseCheckpoint[] {
-  const mid = course.checkpoints.slice(1, -1);
+  const finishIndex = roomFinish(course).index;
+  const mid = course.checkpoints.filter((_, index) => index > 0 && index !== finishIndex);
   const tagged = mid.filter((cp) => cp.tags?.includes("aid"));
   return tagged.length > 0 ? tagged : mid;
 }
@@ -84,7 +109,9 @@ export function isLinkable(course: RaceCourse, event: CourseHistoryEvent): boole
 /** Event ids to auto-link, or [] when there is no unambiguous match. */
 export function autoLinkEventIds(course: RaceCourse, events: readonly StoredCourseHistoryEvent[]): string[] {
   const start = course.checkpoints[0];
-  const finish = course.checkpoints[course.checkpoints.length - 1];
+  // With no finish checkpoint there is no finish position to compare: the last checkpoint is an
+  // aid station, short of the line. Nothing auto-links; an operator can link by hand.
+  const finish = course.checkpoints[roomFinish(course).index];
   const length = roomLength(course);
   if (!start || !finish || course.checkpoints.length < 2 || length <= 0) return [];
   const near = (a: { latitude: number; longitude: number }, b: { latitude?: number; longitude?: number }) =>

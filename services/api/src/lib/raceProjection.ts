@@ -194,6 +194,20 @@ export function isAtCourseEnd(distanceMeters: number, courseLengthMeters: number
   return distanceMeters >= courseLengthMeters || withinCourseLength(distanceMeters, courseLengthMeters);
 }
 
+/**
+ * Whether a projection at `progressMeters` is the runner's first at the route's end (`isAtCourseEnd`):
+ * the previous one's progress (`previousProgressMeters`, undefined with none) was not there yet.
+ * The finish of a course with no finish checkpoint.
+ */
+export function reachesRouteEnd(
+  previousProgressMeters: number | undefined,
+  progressMeters: number,
+  courseLengthMeters: number
+): boolean {
+  const atEnd = (meters: number) => isAtCourseEnd(meters, courseLengthMeters);
+  return atEnd(progressMeters) && !(previousProgressMeters !== undefined && atEnd(previousProgressMeters));
+}
+
 /** What the finish rule reads of a checkpoint (`finishCheckpointIndex`). */
 export type FinishCandidate = Pick<RaceCourseCheckpoint, "id" | "title" | "tags" | "distanceMetersFromStart">;
 

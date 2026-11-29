@@ -178,6 +178,48 @@ test("live blend averages the projection with past finishers from the last check
   assert.equal(blendWithCohort(early as RaceRoomProjectionCore, cohort, start), early);
 });
 
+/** `room()` with no finish waypoint: its checkpoints stop at Aid 2, 20 km short of the 50 km route's end. */
+function roomWithoutFinish(): RaceCourse {
+  const course = room();
+  return { ...course, checkpoints: course.checkpoints.slice(0, 3) };
+}
+
+test("with no finish waypoint, the last aid maps as an aid and past finishes map to the route's end", () => {
+  const course = roomWithoutFinish();
+  const mapping = mapCheckpoints(course, event("x", 1));
+  assert.deepEqual(Object.fromEntries(mapping), { cp0: "e0", cp1: "e1", cp2: "e2", finish: "e3" });
+  assert.equal(aidCoverage(course, mapping), 1, "both aids, Aid 2 included, are mapped");
+  const cohort = buildCohort(course, [stored(event("a", 40))]);
+  assert.deepEqual(cohort.checkpointIds, ["cp0", "cp1", "cp2", "finish"]);
+  assert.deepEqual(cohort.distancesMeters, [0, 15_000, 30_000, 50_000]);
+  const planned = cohortPlanElapsed(cohort, 20_000);
+  assert.ok(Math.abs(planned[2]! / 20_000 - 0.58) < 0.01, "Aid 2 keeps its own share of the finish");
+  assert.equal(planned[3], 20_000);
+  // No finish position to compare, so nothing auto-links.
+  assert.deepEqual(autoLinkEventIds(course, [stored(event("2025", 30))]), []);
+});
+
+test("with no finish waypoint, the live blend's finish is past runners' finish, not their last aid", () => {
+  const cohort = buildCohort(roomWithoutFinish(), [stored(event("a", 40))]);
+  const start = Date.parse("2026-06-01T06:00:00Z");
+  const core = {
+    etaFinishPlanIso: new Date(start + 24_000 * 1000).toISOString(),
+    checkpointSplits: [
+      { checkpointId: "cp0", actualElapsedSecondsAtCross: 0 },
+      { checkpointId: "cp1", actualElapsedSecondsAtCross: 0.27 * 20_000 },
+      { checkpointId: "cp2", actualElapsedSecondsAtCross: null }
+    ],
+    remainingCheckpointEtas: [
+      { checkpointId: "cp2", liveProjectedElapsedSeconds: 14_000, frozenPlanElapsedSeconds: 11_600, deltaSecondsVsFrozenPlan: 0 }
+    ]
+  } as unknown as RaceRoomProjectionCore;
+  const blended = blendWithCohort(core, cohort, start);
+  const aid2 = blended.remainingCheckpointEtas!.find((e) => e.checkpointId === "cp2")!;
+  assert.ok(Math.abs(aid2.liveProjectedElapsedSeconds - (14_000 + 0.58 * 20_000) / 2) < 200, `aid 2 ${aid2.liveProjectedElapsedSeconds}`);
+  const finish = (Date.parse(blended.etaFinishPlanIso) - start) / 1000;
+  assert.ok(Math.abs(finish - (24_000 + 20_000) / 2) < 200, `finish ${finish}`);
+});
+
 test("cohortForCourse: an operator link to backtest-only data gives no cohort", async () => {
   resetCourseHistoryForTests();
   clearCourseHistoryCacheForTests();
