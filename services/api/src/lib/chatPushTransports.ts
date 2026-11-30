@@ -26,8 +26,10 @@ export const PUSH_REQUEST_TIMEOUT_MS = 10_000;
 type Sleep = (ms: number) => Promise<void>;
 const realSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function emptyResult(): ChatPushDispatchResult {
-  return { delivered: 0, attempts: 0, failures: [], invalidDeviceIds: [] };
+type TransportResult = ChatPushDispatchResult & { invalidTokens: string[] };
+
+function emptyResult(): TransportResult {
+  return { delivered: 0, attempts: 0, failures: [], invalidDeviceIds: [], invalidTokens: [] };
 }
 
 /** A push with `expiresAtMs` is not sent once that time has come, a retry included. */
@@ -42,6 +44,7 @@ function mergeResults(results: ChatPushDispatchResult[]): ChatPushDispatchResult
     out.attempts += r.attempts;
     out.failures.push(...r.failures);
     out.invalidDeviceIds.push(...r.invalidDeviceIds);
+    out.invalidTokens.push(...(r.invalidTokens ?? []));
   }
   return out;
 }
@@ -201,6 +204,7 @@ export function apnsTransport(
       const reason = apnsReason(response.body);
       if (response.status === 410 || APNS_DEAD_TOKEN_REASONS.has(reason)) {
         result.invalidDeviceIds.push(target.deviceId);
+        result.invalidTokens.push(target.token);
         result.failures.push({ deviceId: target.deviceId, reason: reason || "Unregistered" });
         return result;
       }
@@ -364,6 +368,7 @@ export function fcmTransport(
       const code = fcmErrorCode(text);
       if (status === 404 || code === "UNREGISTERED" || (status === 400 && code === "INVALID_ARGUMENT")) {
         result.invalidDeviceIds.push(target.deviceId);
+        result.invalidTokens.push(target.token);
         result.failures.push({ deviceId: target.deviceId, reason: code || "UNREGISTERED" });
         return result;
       }

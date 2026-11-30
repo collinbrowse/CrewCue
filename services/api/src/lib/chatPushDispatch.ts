@@ -62,6 +62,12 @@ export type ChatPushDispatchResult = {
   failures: Array<{ deviceId: string; reason: string }>;
   /** Devices whose token the provider rejected for good. The caller deletes them. */
   invalidDeviceIds: string[];
+  /**
+   * The rejected tokens themselves. Several accounts on one phone share its device id (Android's
+   * ANDROID_ID), so only the row holding a rejected token goes. Without it, every target with an
+   * invalid device id does.
+   */
+  invalidTokens?: string[];
 };
 
 export type ChatPushTransport = (input: ChatPushDispatchInput) => Promise<ChatPushDispatchResult>;
@@ -102,9 +108,10 @@ export async function dispatchChatPush(input: ChatPushDispatchInput): Promise<Ch
     // Delete by the token that was rejected, not the device id alone: the device may have
     // re-registered a fresh token while this send was in flight.
     const invalid = new Set(result.invalidDeviceIds);
+    const rejectedTokens = result.invalidTokens ? new Set(result.invalidTokens) : undefined;
     await deleteChatPushDevices(
       input.targets
-        .filter((t) => invalid.has(t.deviceId))
+        .filter((t) => invalid.has(t.deviceId) && (!rejectedTokens || rejectedTokens.has(t.token)))
         .map((t) => ({ deviceId: t.deviceId, token: t.token }))
     );
   }
