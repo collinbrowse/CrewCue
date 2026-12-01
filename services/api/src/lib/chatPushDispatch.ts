@@ -65,7 +65,7 @@ export type ChatPushDispatchResult = {
   /**
    * The rejected tokens themselves. Several accounts on one phone share its device id (Android's
    * ANDROID_ID), so only the row holding a rejected token goes. Without it, every target with an
-   * invalid device id does.
+   * invalid device id does (also when any part behind `platformRoutingTransport` left it out).
    */
   invalidTokens?: string[];
 };

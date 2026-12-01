@@ -37,16 +37,24 @@ function isExpired(input: ChatPushDispatchInput, nowMs: number): boolean {
   return input.expiresAtMs !== undefined && nowMs >= input.expiresAtMs;
 }
 
+/**
+ * A part that rejected devices without naming their tokens leaves `invalidTokens` off the merged
+ * result, so the dispatcher falls back to pruning by device id rather than pruning nothing.
+ */
 function mergeResults(results: ChatPushDispatchResult[]): ChatPushDispatchResult {
   const out = emptyResult();
+  let tokensKnown = true;
   for (const r of results) {
     out.delivered += r.delivered;
     out.attempts += r.attempts;
     out.failures.push(...r.failures);
     out.invalidDeviceIds.push(...r.invalidDeviceIds);
-    out.invalidTokens.push(...(r.invalidTokens ?? []));
+    if (r.invalidTokens) out.invalidTokens.push(...r.invalidTokens);
+    else if (r.invalidDeviceIds.length) tokensKnown = false;
   }
-  return out;
+  if (tokensKnown) return out;
+  const { invalidTokens: _unknown, ...rest } = out;
+  return rest;
 }
 
 /** Accepts raw PEM, PEM with literal "\n", or base64 of either. */
