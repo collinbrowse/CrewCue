@@ -394,11 +394,21 @@ const updateRaceRoomMemberDisplayNameInput = z
   })
   .strict();
 
+/**
+ * A phone may report 0 m accuracy (iOS queues any value >= 0). That is "unknown", not invalid:
+ * read it as absent, so one such sample can't fail a whole batch and make the phone drop its backlog.
+ */
+const pingAccuracyMeters = z
+  .number()
+  .nonnegative()
+  .optional()
+  .transform((meters) => (meters === undefined || meters === 0 ? undefined : meters));
+
 const ingestAthletePingInput = z.object({
   latitude: z.number().gte(-90).lte(90),
   longitude: z.number().gte(-180).lte(180),
   recordedAt: z.iso.datetime(),
-  horizontalAccuracyMeters: z.number().positive().optional(),
+  horizontalAccuracyMeters: pingAccuracyMeters,
   uploadIntervalSeconds: z.number().int().min(10).max(900).optional()
 });
 
@@ -411,7 +421,7 @@ const ingestAthletePingBatchInput = z.object({
         latitude: z.number().gte(-90).lte(90),
         longitude: z.number().gte(-180).lte(180),
         recordedAt: z.iso.datetime(),
-        horizontalAccuracyMeters: z.number().positive().optional()
+        horizontalAccuracyMeters: pingAccuracyMeters
       })
     )
     .min(1)
