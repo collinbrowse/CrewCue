@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import {
   CHAT_PUSH_PREVIEW_MAX_CHARS,
   GENERIC_CHAT_PUSH_BODY,
@@ -16,6 +17,7 @@ import {
   listChatPushDevicesForUsers,
   upsertChatPushDevice
 } from "./chatPersistence.js";
+import { fcmTransport, type FcmFetch } from "./chatPushTransports.js";
 
 test("dispatchChatPush falls back to generic copy for an empty body", async () => {
   const captured: ChatPushDispatchInput[] = [];
@@ -75,6 +77,65 @@ test("dispatchChatPush prunes devices the provider rejected", async () => {
     assert.deepEqual(left.map((d) => d.deviceId), ["alive"]);
   } finally {
     resetChatPushTransport();
+  }
+});
+
+test("dispatchChatPush keeps another account's live token on the same phone when FCM rejects a dead one", async () => {
+  // Android's device id is the phone's ANDROID_ID, shared by every account signed in on it, and
+  // sign-out deletes the FCM token. An offline sign-out leaves the old account's row on a dead
+  // token; the next account on the phone registers a fresh token under the same device id.
+  _resetChatPersistenceForTests();
+  const now = new Date().toISOString();
+  await upsertChatPushDevice({
+    deviceId: "pixel",
+    userId: "shared-phone-signed-out",
+    platform: "android",
+    token: "fcm-dead-old-account",
+    registeredAt: now
+  });
+  await upsertChatPushDevice({
+    deviceId: "pixel",
+    userId: "shared-phone-crew",
+    platform: "android",
+    token: "fcm-live-new-account",
+    registeredAt: now
+  });
+  const rsaKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
+    type: "pkcs8",
+    format: "pem"
+  }) as string;
+  const fetchImpl: FcmFetch = async (url, init) => {
+    if (url === "https://oauth2.googleapis.com/token") {
+      return { status: 200, text: async () => JSON.stringify({ access_token: "at", expires_in: 3600 }) };
+    }
+    const token = (JSON.parse(init.body) as { message: { token: string } }).message.token;
+    if (token === "fcm-dead-old-account") {
+      return {
+        status: 404,
+        text: async () => JSON.stringify({ error: { status: "NOT_FOUND", details: [{ errorCode: "UNREGISTERED" }] } })
+      };
+    }
+    return { status: 200, text: async () => "{}" };
+  };
+  setChatPushTransport(
+    fcmTransport(
+      { project_id: "crewcue-test", client_email: "push@crewcue-test.iam.gserviceaccount.com", private_key: rsaKey },
+      fetchImpl,
+      { sleep: async () => undefined }
+    )
+  );
+  try {
+    const devices = await listChatPushDevicesForUsers(["shared-phone-signed-out", "shared-phone-crew"]);
+    const result = await dispatchChatPush({ roomId: "r", title: "t", body: "b", targets: devicesToTargets(devices) });
+    assert.equal(result.delivered, 1);
+    const left = await listChatPushDevicesForUsers(["shared-phone-signed-out", "shared-phone-crew"]);
+    assert.deepEqual(
+      left.map((d) => `${d.userId}:${d.token}`),
+      ["shared-phone-crew:fcm-live-new-account"]
+    );
+  } finally {
+    resetChatPushTransport();
+    _resetChatPersistenceForTests();
   }
 });
 
