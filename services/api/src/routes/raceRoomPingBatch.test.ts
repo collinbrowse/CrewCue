@@ -148,6 +148,53 @@ test("accepts a 2-hour-old backlog in one request and stores the path", async ()
   await app.close();
 });
 
+test("one sample with 0 m accuracy does not lose the rest of the backlog", async () => {
+  // iOS queues any accuracy >= 0. A 400 for the whole batch makes the phone drop every queued sample.
+  const app = buildApp();
+  await app.ready();
+  const token = app.jwt.sign(buildClaims("owner-user"));
+  const roomId = await createPaidActiveRoom(app, token);
+
+  const points = backlog(20, 2 * HOUR_MS);
+  points[7]!.horizontalAccuracyMeters = 0;
+  const response = await postBatch(app, roomId, token, { points, uploadIntervalSeconds: 180 });
+  assert.equal(response.statusCode, 200, response.body);
+  const body = response.json() as AthletePingBatchResponse;
+  assert.equal(body.acceptedCount, 20);
+  assert.ok(body.results.every((r) => r.decision === "accepted"));
+
+  const track = (await readTrack(app, roomId, token)).json() as RaceRoomPingTrackResponse;
+  assert.deepEqual(
+    track.points.map((p) => p.recordedAt),
+    points.map((p) => p.recordedAt)
+  );
+  await app.close();
+});
+
+test("a single ping with 0 m accuracy is accepted as accuracy unknown", async () => {
+  const app = buildApp();
+  await app.ready();
+  const token = app.jwt.sign(buildClaims("owner-user"));
+  const roomId = await createPaidActiveRoom(app, token);
+
+  const response = await app.inject({
+    method: "POST",
+    url: `/race-rooms/${roomId}/pings`,
+    payload: {
+      latitude: 42.0,
+      longitude: -70.0,
+      recordedAt: new Date(Date.now() - 1000).toISOString(),
+      horizontalAccuracyMeters: 0
+    },
+    headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(response.statusCode, 201, response.body);
+  const body = response.json() as { decision: string; horizontalAccuracyMeters?: number };
+  assert.equal(body.decision, "accepted");
+  assert.equal(body.horizontalAccuracyMeters, undefined);
+  await app.close();
+});
+
 test("judges points oldest first and reports results in request order", async () => {
   const app = buildApp();
   await app.ready();
