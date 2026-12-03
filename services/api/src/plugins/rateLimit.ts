@@ -29,7 +29,9 @@ export const RATE_LIMITED_ROUTES: Readonly<Record<string, Limit>> = {
   // Each estimate runs the micro-model, and an unpaid race can compute and attach them before
   // paying. One route method each (POST and PUT), so the pattern alone names it.
   "/pacing-estimates": { max: 20, windowMs: HOUR },
-  "/race-rooms/:roomId/pacing-estimate": { max: 20, windowMs: HOUR }
+  "/race-rooms/:roomId/pacing-estimate": { max: 20, windowMs: HOUR },
+  // Each call creates a Stripe Checkout Session (Stripe API rate limits apply per account).
+  "/race-rooms/:roomId/billing/web-checkout": { max: 10, windowMs: MINUTE }
 };
 
 /**

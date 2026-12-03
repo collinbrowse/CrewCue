@@ -157,7 +157,7 @@ export function billingViewOf(room: RaceRoom): RaceRoomBilling {
   };
 }
 
-export type BillingGrantSource = "revenuecat" | "admin_comp" | "dev_fake";
+export type BillingGrantSource = "revenuecat" | "admin_comp" | "dev_fake" | "stripe";
 
 /** One purchase (or comp) recorded against a room. Revoked grants stay for the audit trail. */
 export type BillingGrant = {

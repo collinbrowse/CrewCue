@@ -1,6 +1,6 @@
 /**
  * Billing grant ledger (#649). Memory for PERSISTENCE_MODE=memory; Postgres when postgres.
- * Mirrors db/migrations/0019_billing_grants.sql.
+ * Mirrors db/migrations/0019_billing_grants.sql and 0028_billing_grants_stripe_source.sql.
  */
 import { getPersistencePool, type PersistenceQueryable } from "./roomPersistence.js";
 import type { BillingGrant, BillingGrantSource } from "./billingEntitlement.js";
@@ -11,7 +11,7 @@ const BILLING_DDL = `
     room_id TEXT,
     product_id TEXT NOT NULL,
     app_user_id TEXT,
-    source TEXT NOT NULL CHECK (source IN ('revenuecat', 'admin_comp', 'dev_fake')),
+    source TEXT NOT NULL CHECK (source IN ('revenuecat', 'admin_comp', 'dev_fake', 'stripe')),
     status TEXT NOT NULL CHECK (status IN ('active', 'revoked')),
     store TEXT,
     environment TEXT,
@@ -19,6 +19,21 @@ const BILLING_DDL = `
     updated_at TIMESTAMPTZ NOT NULL
   );
   CREATE INDEX IF NOT EXISTS billing_grants_by_room ON billing_grants (room_id);
+  -- 0028: a table made before web checkout gets the widened source check, once.
+  DO $$
+  BEGIN
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_constraint
+      WHERE conname = 'billing_grants_source_check'
+        AND pg_get_constraintdef(oid) LIKE '%stripe%'
+    ) THEN
+      ALTER TABLE billing_grants DROP CONSTRAINT IF EXISTS billing_grants_source_check;
+      ALTER TABLE billing_grants
+        ADD CONSTRAINT billing_grants_source_check
+        CHECK (source IN ('revenuecat', 'admin_comp', 'dev_fake', 'stripe'));
+    END IF;
+  END
+  $$;
   CREATE TABLE IF NOT EXISTS billing_webhook_events (
     event_id TEXT PRIMARY KEY,
     event_type TEXT NOT NULL,

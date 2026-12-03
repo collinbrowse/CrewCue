@@ -208,6 +208,30 @@ After the first release build:
 3. [ ] Integrations → Webhooks → URL `<CREWCUE_API_BASE_URL>/billing/revenuecat`, for example `https://crewcue-production.up.railway.app/billing/revenuecat` (the billing PR confirms the path), with an authorization header value. Save that value in Railway production as the webhook secret.
 4. [ ] Copy the public SDK keys for iOS and Android into the `release` environment variables the billing PR names.
 
+### 7.1 Stripe web checkout (30 minutes, test mode first)
+
+iPhone buyers in the US pay on the web through Stripe instead of the App Store (Apple can't take a cut of those sales until the Epic v. Apple remand sets a rate). Android and other countries keep buying in the app. The API side is `POST /race-rooms/:roomId/billing/web-checkout` and `POST /billing/stripe` ([billing.md](../api/billing.md)). Web checkout stays off until every value below is set.
+
+1. [ ] Create a Stripe account. Stay in **test mode** for staging. Set the public business name and statement descriptor (for example `CREWCUE`), and the support email from step 9.
+2. [ ] **Product catalog → Add product**, three times, each a **one-off** price in USD matching the store prices: Race Pass `$14.99`, Full Crew upgrade `$9.99`, Race Pass + Full Crew `$19.99`. Copy each price id (`price_…`).
+3. [ ] **Developers → Webhooks → Add endpoint**: URL `https://crewcue-staging.up.railway.app/billing/stripe`, events `checkout.session.completed`, `charge.refunded`, `charge.dispute.closed`. Copy the signing secret (`whsec_…`).
+4. [ ] **Settings → Payment methods**: leave Cards on and turn on Apple Pay and Google Pay (both run on cards; the API asks Stripe for card payments only).
+5. [ ] Railway **staging** variables (an agent can set these once you hand over the values):
+
+   | Variable | Value |
+   | --- | --- |
+   | `STRIPE_SECRET_KEY` | test secret key `sk_test_…` (or a restricted key with Checkout Sessions write) |
+   | `STRIPE_WEBHOOK_SECRET` | `whsec_…` from step 3 |
+   | `STRIPE_PRICE_RACE_PASS` | Race Pass price id |
+   | `STRIPE_PRICE_CREW_UPGRADE` | Full Crew upgrade price id |
+   | `STRIPE_PRICE_RACE_PASS_FULL_CREW` | Race Pass + Full Crew price id |
+   | `WEB_CHECKOUT` | `enabled` |
+
+   Optional: `WEB_CHECKOUT_RETURN_URL` (default `https://collinbrowse.github.io/crewcue/paid/`). The page there comes from the site PR.
+6. [ ] **Production is yours** (agents can't write Railway production): repeat steps 2–5 in live mode with a live key (`sk_live_…`) and a webhook pointing at the production API. A live key accepts only live events and a test key only test events, so a mix-up unlocks nothing.
+7. [ ] **Turning it off** without an app release: set `WEB_CHECKOUT` to anything else. Every phone then buys in the app again. Keep `STRIPE_WEBHOOK_SECRET` set so refunds of web purchases still reach the API.
+8. [ ] **Sales tax.** CrewCue is the seller for web purchases. Stripe's **Tax → Registrations** page shows when a state's threshold is close; turn on Stripe Tax then.
+
 ## 8. Sentry (10 minutes)
 
 - [ ] Free Developer plan. Create three projects: `crewcue-ios`, `crewcue-android`, `crewcue-api`. Put the API DSN in Railway production and the app DSNs in the `release` environment variables that #564 names.
