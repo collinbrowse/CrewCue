@@ -49,7 +49,7 @@ Stripe webhook. No JWT. The `Stripe-Signature` header must sign the raw body wit
 
 | Event | Action |
 | --- | --- |
-| `checkout.session.completed` with `payment_status: paid` | grant the product from the session metadata to its room |
+| `checkout.session.completed` with `payment_status: paid` | grant the product from the session metadata to its room; never brings back a payment already refunded or lost in a dispute |
 | `charge.refunded` with `refunded: true` (the whole charge) | revoke; a partial refund keeps the race |
 | `charge.dispute.closed` | `lost` revokes, `won` grants again |
 | anything else | acknowledged, ignored |
@@ -61,10 +61,12 @@ Stripe webhook. No JWT. The `Stripe-Signature` header must sign the raw body wit
 | 200 `{ok, ignored: true}` | Not an event that changes a room, or the wrong Stripe mode |
 | 400 | Not JSON, or not a Stripe event |
 | 401 | Missing, wrong or stale signature |
-| 409 `{ code: "unknown_transaction" }` | A refund or dispute for a payment the API hasn't stored yet (Stripe doesn't promise order). Not recorded, so Stripe's retry applies it once the purchase arrives. |
-| 503 | `STRIPE_WEBHOOK_SECRET` is not set |
+| 409 `{ code: "unknown_transaction" }` | A refund or dispute, under an hour old, for a payment the API hasn't stored yet (Stripe doesn't promise order). Not recorded, so Stripe's retry applies it once the purchase arrives. Older ones are acknowledged and ignored: the charge isn't a CrewCue purchase. |
+| 503 | `STRIPE_WEBHOOK_SECRET` or `STRIPE_SECRET_KEY` is not set (the key says which Stripe mode to trust) |
 
-Turning web checkout off (`WEB_CHECKOUT` not `enabled`) stops new sessions only; keep the webhook secret so refunds still arrive. Setup: [launch-owner-setup.md](../runbooks/launch-owner-setup.md) step 7.1.
+Only ids are stored from a Stripe delivery (event, payment, product, room and buyer), never Stripe's customer details. Account deletion empties the deliveries that name the user.
+
+Turning web checkout off (`WEB_CHECKOUT` not `enabled`) stops new sessions only; keep the secret key and webhook secret so refunds still arrive. Setup: [launch-owner-setup.md](../runbooks/launch-owner-setup.md) step 7.1.
 
 ## `GET /race-rooms/:roomId/billing`
 

@@ -24,7 +24,8 @@ const BILLING_DDL = `
   BEGIN
     IF NOT EXISTS (
       SELECT 1 FROM pg_constraint
-      WHERE conname = 'billing_grants_source_check'
+      WHERE conrelid = 'billing_grants'::regclass
+        AND conname = 'billing_grants_source_check'
         AND pg_get_constraintdef(oid) LIKE '%stripe%'
     ) THEN
       ALTER TABLE billing_grants DROP CONSTRAINT IF EXISTS billing_grants_source_check;
@@ -382,7 +383,8 @@ export async function anonymizeBillingForUser(appUserId: string): Promise<number
   const grants = await pool.query(`UPDATE billing_grants SET app_user_id = NULL WHERE app_user_id = $1`, [appUserId]);
   await pool.query(
     `UPDATE billing_webhook_events SET payload = '{}'::jsonb
-      WHERE payload->'event'->>'app_user_id' = $1 OR payload->'event'->>'original_app_user_id' = $1`,
+      WHERE payload->'event'->>'app_user_id' = $1 OR payload->'event'->>'original_app_user_id' = $1
+         OR (payload->>'provider' = 'stripe' AND payload->>'userId' = $1)`,
     [appUserId]
   );
   return grants.rowCount ?? 0;

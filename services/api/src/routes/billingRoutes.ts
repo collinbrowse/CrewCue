@@ -23,8 +23,16 @@ import {
   isWebCheckoutAvailable,
   parseStripeEvent,
   readWebCheckoutConfig,
+  storedStripePayload,
   verifyStripeSignature
 } from "../lib/stripeCheckout.js";
+
+/**
+ * How long a refund or dispute for a payment the API hasn't stored is sent back for retry. Only
+ * a purchase still on its way explains one, and that takes minutes; past this, the charge isn't
+ * a CrewCue purchase (another product on the same Stripe account) and is acknowledged.
+ */
+const UNKNOWN_TRANSACTION_RETRY_SECONDS = 60 * 60;
 import { isManualBillingAllowed } from "../lib/billingEnv.js";
 import {
   forgetWebhookEvent,
@@ -228,7 +236,8 @@ export async function billingRoutes(app: FastifyInstance) {
     scope.addContentTypeParser("application/json", { parseAs: "buffer" }, (_request, body, done) => done(null, body));
     scope.post("/billing/stripe", async (request, reply) => {
       const secret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
-      if (!secret) {
+      // The secret key says which Stripe mode this API takes; without it no event is trusted.
+      if (!secret || !process.env.STRIPE_SECRET_KEY?.trim()) {
         request.log.error("billing_stripe_webhook_not_configured");
         return reply.code(503).send({ error: "Billing webhook not configured" });
       }
@@ -262,7 +271,7 @@ export async function billingRoutes(app: FastifyInstance) {
         transactionId: event.transactionId,
         roomId: event.roomId,
         outcome: "received",
-        payload: body
+        payload: storedStripePayload(event)
       });
       if (!fresh) {
         request.log.info({ billing: { eventId: event.eventId, type: event.type } }, "billing_webhook_duplicate");
@@ -278,14 +287,24 @@ export async function billingRoutes(app: FastifyInstance) {
         const stored = await getBillingGrant(event.transactionId);
         const productId = event.productId ?? stored?.productId;
         if (!productId) {
+          const logged = { billing: { eventId: event.eventId, type: event.type, transactionId: event.transactionId } };
+          const ageSeconds = event.created === undefined ? 0 : Date.now() / 1000 - event.created;
+          if (ageSeconds > UNKNOWN_TRANSACTION_RETRY_SECONDS) {
+            await updateWebhookEventOutcome(event.eventId, "unknown_transaction");
+            request.log.warn(logged, "billing_stripe_unknown_transaction");
+            return reply.send({ ok: true, ignored: true });
+          }
           // A refund or dispute that arrived before its purchase (Stripe doesn't promise order):
           // forget it and answer non-2xx so Stripe's retry applies it once the grant exists.
           await forgetWebhookEvent(event.eventId);
-          request.log.warn(
-            { billing: { eventId: event.eventId, type: event.type, transactionId: event.transactionId } },
-            "billing_stripe_unknown_transaction"
-          );
+          request.log.warn(logged, "billing_stripe_unknown_transaction_retry");
           return reply.code(409).send({ error: "Unknown transaction; retry later", code: "unknown_transaction" });
+        }
+        // A completed session never brings back a payment that was refunded or lost in a dispute
+        // (its retry can land after the refund). Only a won dispute grants a revoked payment again.
+        if (event.type === "checkout.session.completed" && stored?.status === "revoked") {
+          await updateWebhookEventOutcome(event.eventId, "already_revoked");
+          return reply.send({ ok: true, duplicate: true });
         }
         const knownRoom = event.roomId ? await getRaceRoom(event.roomId) : undefined;
         const targetRoomId = knownRoom?.id ?? stored?.roomId ?? undefined;

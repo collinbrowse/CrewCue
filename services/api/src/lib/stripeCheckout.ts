@@ -178,6 +178,8 @@ export type ParsedStripeEvent = {
   eventId: string;
   type: string;
   livemode: boolean;
+  /** When Stripe created the event (Unix seconds), or undefined. */
+  created?: number;
   action: StripeAction;
   /** `stripe:<payment intent id>`: the session, its refunds and its disputes all name it. */
   transactionId?: string;
@@ -213,7 +215,12 @@ export function parseStripeEvent(body: unknown): ParsedStripeEvent | undefined {
   const object = (event.data as { object?: unknown } | undefined)?.object;
   if (!id || !type || !object || typeof object !== "object") return undefined;
   const o = object as Record<string, unknown>;
-  const base = { eventId: `stripe:${id}`, type, livemode: event.livemode === true };
+  const base = {
+    eventId: `stripe:${id}`,
+    type,
+    livemode: event.livemode === true,
+    created: typeof event.created === "number" ? event.created : undefined
+  };
   const transaction = (pi: string | undefined) => (pi ? `stripe:${pi}` : undefined);
 
   if (type === "checkout.session.completed") {
@@ -240,4 +247,23 @@ export function parseStripeEvent(body: unknown): ParsedStripeEvent | undefined {
     return { ...base, action, transactionId };
   }
   return { ...base, action: "ignore" };
+}
+
+/**
+ * What the API keeps of a Stripe delivery in `billing_webhook_events`: ids only. Stripe bodies
+ * carry the buyer's email, name and address (`customer_details`), which the API never needs;
+ * `userId` is kept so account deletion can clear these rows (`anonymizeBillingForUser`).
+ */
+export function storedStripePayload(event: ParsedStripeEvent): Record<string, unknown> {
+  return {
+    provider: "stripe",
+    id: event.eventId,
+    type: event.type,
+    livemode: event.livemode,
+    ...(event.created !== undefined ? { created: event.created } : {}),
+    ...(event.transactionId ? { transactionId: event.transactionId } : {}),
+    ...(event.productId ? { productId: event.productId } : {}),
+    ...(event.roomId ? { roomId: event.roomId } : {}),
+    ...(event.userId ? { userId: event.userId } : {})
+  };
 }

@@ -5,7 +5,8 @@
 import test, { afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { buildApp } from "../app.js";
-import { getBillingGrant, resetBillingStoreForTests } from "../lib/billingStore.js";
+import { anonymizeBillingForUser, getBillingGrant, resetBillingStoreForTests } from "../lib/billingStore.js";
+import { getPersistencePool } from "../lib/roomPersistence.js";
 import {
   parseStripeEvent,
   setStripeFetchForTests,
@@ -80,13 +81,18 @@ async function checkout(app: App, roomId: string, user: string | undefined, prod
 }
 
 let eventSeq = 0;
-function stripeEvent(type: string, object: Record<string, unknown>, options: { id?: string; livemode?: boolean } = {}) {
+function stripeEvent(
+  type: string,
+  object: Record<string, unknown>,
+  options: { id?: string; livemode?: boolean; created?: number } = {}
+) {
   eventSeq += 1;
   return {
     id: options.id ?? `evt_${eventSeq}_${Date.now()}`,
     object: "event",
     type,
     livemode: options.livemode ?? false,
+    created: options.created ?? Math.floor(Date.now() / 1000),
     data: { object }
   };
 }
@@ -273,6 +279,10 @@ test("bad, stale, or missing signatures are refused, and no secret means 503", a
   assert.equal((await webhook(app, event, { signature: "" })).statusCode, 401);
   assert.equal((await billing(app, room.id, "runner-sig")).entitlement.status, "unpaid");
 
+  // Without the secret key the API can't tell which Stripe mode to trust.
+  delete process.env.STRIPE_SECRET_KEY;
+  assert.equal((await webhook(app, event)).statusCode, 503);
+  process.env.STRIPE_SECRET_KEY = "sk_test_123";
   delete process.env.STRIPE_WEBHOOK_SECRET;
   assert.equal((await webhook(app, event)).statusCode, 503);
   await app.close();
@@ -328,6 +338,92 @@ test("a refund that arrives before its purchase is retried until the purchase is
   const retried = await webhook(app, refund);
   assert.equal(retried.statusCode, 200);
   assert.equal((await billing(app, room.id, "runner-early")).entitlement.status, "unpaid");
+  await app.close();
+});
+
+test("a refund for a charge that isn't a CrewCue purchase is acknowledged once it is over an hour old", async () => {
+  const app = buildApp();
+  await app.ready();
+  const old = Math.floor(Date.now() / 1000) - 2 * 60 * 60;
+  const response = await webhook(
+    app,
+    stripeEvent("charge.refunded", { id: "ch_other", payment_intent: "pi_not_ours", refunded: true }, { created: old })
+  );
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), { ok: true, ignored: true });
+  assert.equal(await getBillingGrant("stripe:pi_not_ours"), undefined);
+  await app.close();
+});
+
+test("a session's retry that lands after its refund never unlocks the race again", async () => {
+  const app = buildApp();
+  await app.ready();
+  const room = await createRunnerRoom(app, "runner-late-retry");
+  const paid = sessionCompleted({ roomId: room.id, productId: "race_pass", paymentIntent: "pi_late" });
+  await webhook(app, paid);
+  await webhook(app, stripeEvent("charge.refunded", { id: "ch_l", payment_intent: "pi_late", refunded: true }));
+  assert.equal((await billing(app, room.id, "runner-late-retry")).entitlement.status, "unpaid");
+
+  // The same session reported again (a retry after a failed apply, or a new event id).
+  const retry = await webhook(app, sessionCompleted({ roomId: room.id, productId: "race_pass", paymentIntent: "pi_late" }));
+  assert.equal(retry.statusCode, 200);
+  assert.equal((await billing(app, room.id, "runner-late-retry")).entitlement.status, "unpaid");
+  assert.equal((await getBillingGrant("stripe:pi_late"))?.status, "revoked");
+  await app.close();
+});
+
+test("the API keeps ids only from Stripe deliveries, and account deletion clears them", async () => {
+  const app = buildApp();
+  await app.ready();
+  const room = await createRunnerRoom(app, "runner-privacy");
+  const event = sessionCompleted({ roomId: room.id, productId: "race_pass", paymentIntent: "pi_privacy", userId: "runner-privacy" });
+  (event.data.object as Record<string, unknown>).customer_details = {
+    email: "runner@example.com",
+    name: "Runner Person",
+    address: { line1: "1 Trail Rd" }
+  };
+  await webhook(app, event);
+  assert.equal(await anonymizeBillingForUser("runner-privacy"), 1);
+  assert.equal((await getBillingGrant("stripe:pi_privacy"))?.appUserId, null);
+
+  const pool = getPersistencePool();
+  if (pool) {
+    const rows = await pool.query<{ payload: Record<string, unknown> }>(
+      "SELECT payload FROM billing_webhook_events WHERE event_id = $1",
+      [`stripe:${event.id}`]
+    );
+    assert.equal(rows.rows.length, 1);
+    assert.deepEqual(rows.rows[0]!.payload, {}, "deleted user's delivery is emptied");
+    assert.ok(!JSON.stringify(rows.rows).includes("runner@example.com"));
+  }
+  await app.close();
+});
+
+test("stored Stripe deliveries never include the buyer's contact details", async () => {
+  const app = buildApp();
+  await app.ready();
+  const room = await createRunnerRoom(app, "runner-stored");
+  const event = sessionCompleted({ roomId: room.id, productId: "race_pass", paymentIntent: "pi_stored", userId: "runner-stored" });
+  (event.data.object as Record<string, unknown>).customer_details = { email: "keep-out@example.com" };
+  await webhook(app, event);
+  const pool = getPersistencePool();
+  if (pool) {
+    const rows = await pool.query<{ payload: Record<string, unknown> }>(
+      "SELECT payload FROM billing_webhook_events WHERE event_id = $1",
+      [`stripe:${event.id}`]
+    );
+    assert.deepEqual(rows.rows[0]!.payload, {
+      provider: "stripe",
+      id: `stripe:${event.id}`,
+      type: "checkout.session.completed",
+      livemode: false,
+      created: event.created,
+      transactionId: "stripe:pi_stored",
+      productId: "race_pass",
+      roomId: room.id,
+      userId: "runner-stored"
+    });
+  }
   await app.close();
 });
 

@@ -229,7 +229,7 @@ iPhone buyers in the US pay on the web through Stripe instead of the App Store (
 
    Optional: `WEB_CHECKOUT_RETURN_URL` (default `https://collinbrowse.github.io/crewcue/paid/`). The page there comes from the site PR.
 6. [ ] **Production is yours** (agents can't write Railway production): repeat steps 2–5 in live mode with a live key (`sk_live_…`) and a webhook pointing at the production API. A live key accepts only live events and a test key only test events, so a mix-up unlocks nothing.
-7. [ ] **Turning it off** without an app release: set `WEB_CHECKOUT` to anything else. Every phone then buys in the app again. Keep `STRIPE_WEBHOOK_SECRET` set so refunds of web purchases still reach the API.
+7. [ ] **Turning it off** without an app release: set `WEB_CHECKOUT` to anything else. Every phone then buys in the app again. Keep `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` set so refunds of web purchases still reach the API.
 8. [ ] **Sales tax.** CrewCue is the seller for web purchases. Stripe's **Tax → Registrations** page shows when a state's threshold is close; turn on Stripe Tax then.
 
 ## 8. Sentry (10 minutes)
