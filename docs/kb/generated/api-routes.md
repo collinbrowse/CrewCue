@@ -96,43 +96,43 @@ Guard key: `identity` checks `request.identity` (Auth0 JWT, set by `plugins/auth
 
 | Method | Path | Guard | Source |
 | --- | --- | --- | --- |
-| POST | `/race-rooms` | identity + membership | [services/api/src/routes/raceRooms.ts:3379](../../../services/api/src/routes/raceRooms.ts#L3379) |
-| GET | `/race-rooms/mine` | identity | [services/api/src/routes/raceRooms.ts:3506](../../../services/api/src/routes/raceRooms.ts#L3506) |
-| GET | `/race-rooms/join-preview/:roomCode` | identity | [services/api/src/routes/raceRooms.ts:3516](../../../services/api/src/routes/raceRooms.ts#L3516) |
-| GET | `/race-rooms/:roomId` | identity + membership | [services/api/src/routes/raceRooms.ts:3535](../../../services/api/src/routes/raceRooms.ts#L3535) |
-| PATCH | `/race-rooms/:roomId` | identity + membership | [services/api/src/routes/raceRooms.ts:3567](../../../services/api/src/routes/raceRooms.ts#L3567) |
-| PUT | `/race-rooms/:roomId/course` | identity + membership | [services/api/src/routes/raceRooms.ts:3599](../../../services/api/src/routes/raceRooms.ts#L3599) |
-| PATCH | `/race-rooms/:roomId/race-start` | identity + membership | [services/api/src/routes/raceRooms.ts:3816](../../../services/api/src/routes/raceRooms.ts#L3816) |
-| POST | `/race-rooms/:roomId/checkpoints` | course-editor | [services/api/src/routes/raceRooms.ts:3908](../../../services/api/src/routes/raceRooms.ts#L3908) |
-| PATCH | `/race-rooms/:roomId/checkpoints/:checkpointId` | course-editor | [services/api/src/routes/raceRooms.ts:3949](../../../services/api/src/routes/raceRooms.ts#L3949) |
-| PATCH | `/race-rooms/:roomId/checkpoint-stops` | course-editor | [services/api/src/routes/raceRooms.ts:4004](../../../services/api/src/routes/raceRooms.ts#L4004) |
-| DELETE | `/race-rooms/:roomId/checkpoints/:checkpointId` | course-editor | [services/api/src/routes/raceRooms.ts:4049](../../../services/api/src/routes/raceRooms.ts#L4049) |
-| GET | `/race-rooms/:roomId/map-workspace` | identity + membership | [services/api/src/routes/raceRooms.ts:4086](../../../services/api/src/routes/raceRooms.ts#L4086) |
-| PUT | `/race-rooms/:roomId/map-workspace` | identity + membership | [services/api/src/routes/raceRooms.ts:4110](../../../services/api/src/routes/raceRooms.ts#L4110) |
-| POST | `/race-rooms/:roomId/invites` | identity + membership | [services/api/src/routes/raceRooms.ts:4187](../../../services/api/src/routes/raceRooms.ts#L4187) |
-| GET | `/race-rooms/:roomId/invites` | identity + membership | [services/api/src/routes/raceRooms.ts:4272](../../../services/api/src/routes/raceRooms.ts#L4272) |
-| POST | `/race-rooms/:roomId/invites/accept` | identity + membership | [services/api/src/routes/raceRooms.ts:4320](../../../services/api/src/routes/raceRooms.ts#L4320) |
-| POST | `/race-rooms/join-by-code` | identity + membership | [services/api/src/routes/raceRooms.ts:4443](../../../services/api/src/routes/raceRooms.ts#L4443) |
-| PATCH | `/race-rooms/:roomId/members/:memberUserId` | identity + membership | [services/api/src/routes/raceRooms.ts:4523](../../../services/api/src/routes/raceRooms.ts#L4523) |
-| DELETE | `/race-rooms/:roomId/members/:memberUserId` | identity + membership | [services/api/src/routes/raceRooms.ts:4623](../../../services/api/src/routes/raceRooms.ts#L4623) |
-| DELETE | `/race-rooms/:roomId` | identity + membership | [services/api/src/routes/raceRooms.ts:4682](../../../services/api/src/routes/raceRooms.ts#L4682) |
-| GET | `/teams/:teamId/race-rooms` | identity + membership | [services/api/src/routes/raceRooms.ts:4704](../../../services/api/src/routes/raceRooms.ts#L4704) |
-| POST | `/race-rooms/:roomId/entitlement` | identity + membership | [services/api/src/routes/raceRooms.ts:4727](../../../services/api/src/routes/raceRooms.ts#L4727) |
-| POST | `/race-rooms/:roomId/pings` | identity + membership | [services/api/src/routes/raceRooms.ts:4925](../../../services/api/src/routes/raceRooms.ts#L4925) |
-| POST | `/race-rooms/:roomId/pings/batch` | identity + membership | [services/api/src/routes/raceRooms.ts:5115](../../../services/api/src/routes/raceRooms.ts#L5115) |
-| GET | `/race-rooms/:roomId/pings/track` | identity + membership | [services/api/src/routes/raceRooms.ts:5315](../../../services/api/src/routes/raceRooms.ts#L5315) |
-| GET | `/race-rooms/:roomId/projection` | identity + membership | [services/api/src/routes/raceRooms.ts:5356](../../../services/api/src/routes/raceRooms.ts#L5356) |
-| POST | `/race-rooms/:roomId/checkpoints/:cpId/manual-stop` | identity + membership | [services/api/src/routes/raceRooms.ts:5409](../../../services/api/src/routes/raceRooms.ts#L5409) |
-| PATCH | `/race-rooms/:roomId/checkpoints/:cpId/visits/:visitIndex/resolved-source` | identity + membership | [services/api/src/routes/raceRooms.ts:5570](../../../services/api/src/routes/raceRooms.ts#L5570) |
-| GET | `/race-rooms/:roomId/tasks` | identity + membership | [services/api/src/routes/raceRooms.ts:5651](../../../services/api/src/routes/raceRooms.ts#L5651) |
-| POST | `/race-rooms/:roomId/tasks/:taskId/assign` | identity + membership | [services/api/src/routes/raceRooms.ts:5698](../../../services/api/src/routes/raceRooms.ts#L5698) |
-| POST | `/race-rooms/:roomId/tasks/:taskId/start` | identity + membership | [services/api/src/routes/raceRooms.ts:5775](../../../services/api/src/routes/raceRooms.ts#L5775) |
-| POST | `/race-rooms/:roomId/tasks/:taskId/complete` | identity + membership | [services/api/src/routes/raceRooms.ts:5836](../../../services/api/src/routes/raceRooms.ts#L5836) |
-| GET | `/race-rooms/:roomId/protocol-notes` | identity + membership | [services/api/src/routes/raceRooms.ts:5897](../../../services/api/src/routes/raceRooms.ts#L5897) |
-| POST | `/race-rooms/:roomId/protocol-notes` | identity + membership | [services/api/src/routes/raceRooms.ts:5928](../../../services/api/src/routes/raceRooms.ts#L5928) |
-| GET | `/race-rooms/:roomId/timeline` | identity + membership | [services/api/src/routes/raceRooms.ts:5999](../../../services/api/src/routes/raceRooms.ts#L5999) |
-| GET | `/race-rooms/:roomId/pings/history` | identity + membership | [services/api/src/routes/raceRooms.ts:6025](../../../services/api/src/routes/raceRooms.ts#L6025) |
-| GET | `/race-rooms/:roomId/pings/latest` | identity + membership | [services/api/src/routes/raceRooms.ts:6065](../../../services/api/src/routes/raceRooms.ts#L6065) |
+| POST | `/race-rooms` | identity + membership | [services/api/src/routes/raceRooms.ts:3380](../../../services/api/src/routes/raceRooms.ts#L3380) |
+| GET | `/race-rooms/mine` | identity | [services/api/src/routes/raceRooms.ts:3507](../../../services/api/src/routes/raceRooms.ts#L3507) |
+| GET | `/race-rooms/join-preview/:roomCode` | identity | [services/api/src/routes/raceRooms.ts:3517](../../../services/api/src/routes/raceRooms.ts#L3517) |
+| GET | `/race-rooms/:roomId` | identity + membership | [services/api/src/routes/raceRooms.ts:3536](../../../services/api/src/routes/raceRooms.ts#L3536) |
+| PATCH | `/race-rooms/:roomId` | identity + membership | [services/api/src/routes/raceRooms.ts:3568](../../../services/api/src/routes/raceRooms.ts#L3568) |
+| PUT | `/race-rooms/:roomId/course` | identity + membership | [services/api/src/routes/raceRooms.ts:3600](../../../services/api/src/routes/raceRooms.ts#L3600) |
+| PATCH | `/race-rooms/:roomId/race-start` | identity + membership | [services/api/src/routes/raceRooms.ts:3817](../../../services/api/src/routes/raceRooms.ts#L3817) |
+| POST | `/race-rooms/:roomId/checkpoints` | course-editor | [services/api/src/routes/raceRooms.ts:3909](../../../services/api/src/routes/raceRooms.ts#L3909) |
+| PATCH | `/race-rooms/:roomId/checkpoints/:checkpointId` | course-editor | [services/api/src/routes/raceRooms.ts:3950](../../../services/api/src/routes/raceRooms.ts#L3950) |
+| PATCH | `/race-rooms/:roomId/checkpoint-stops` | course-editor | [services/api/src/routes/raceRooms.ts:4005](../../../services/api/src/routes/raceRooms.ts#L4005) |
+| DELETE | `/race-rooms/:roomId/checkpoints/:checkpointId` | course-editor | [services/api/src/routes/raceRooms.ts:4050](../../../services/api/src/routes/raceRooms.ts#L4050) |
+| GET | `/race-rooms/:roomId/map-workspace` | identity + membership | [services/api/src/routes/raceRooms.ts:4087](../../../services/api/src/routes/raceRooms.ts#L4087) |
+| PUT | `/race-rooms/:roomId/map-workspace` | identity + membership | [services/api/src/routes/raceRooms.ts:4111](../../../services/api/src/routes/raceRooms.ts#L4111) |
+| POST | `/race-rooms/:roomId/invites` | identity + membership | [services/api/src/routes/raceRooms.ts:4188](../../../services/api/src/routes/raceRooms.ts#L4188) |
+| GET | `/race-rooms/:roomId/invites` | identity + membership | [services/api/src/routes/raceRooms.ts:4273](../../../services/api/src/routes/raceRooms.ts#L4273) |
+| POST | `/race-rooms/:roomId/invites/accept` | identity + membership | [services/api/src/routes/raceRooms.ts:4321](../../../services/api/src/routes/raceRooms.ts#L4321) |
+| POST | `/race-rooms/join-by-code` | identity + membership | [services/api/src/routes/raceRooms.ts:4444](../../../services/api/src/routes/raceRooms.ts#L4444) |
+| PATCH | `/race-rooms/:roomId/members/:memberUserId` | identity + membership | [services/api/src/routes/raceRooms.ts:4524](../../../services/api/src/routes/raceRooms.ts#L4524) |
+| DELETE | `/race-rooms/:roomId/members/:memberUserId` | identity + membership | [services/api/src/routes/raceRooms.ts:4624](../../../services/api/src/routes/raceRooms.ts#L4624) |
+| DELETE | `/race-rooms/:roomId` | identity + membership | [services/api/src/routes/raceRooms.ts:4683](../../../services/api/src/routes/raceRooms.ts#L4683) |
+| GET | `/teams/:teamId/race-rooms` | identity + membership | [services/api/src/routes/raceRooms.ts:4705](../../../services/api/src/routes/raceRooms.ts#L4705) |
+| POST | `/race-rooms/:roomId/entitlement` | identity + membership | [services/api/src/routes/raceRooms.ts:4728](../../../services/api/src/routes/raceRooms.ts#L4728) |
+| POST | `/race-rooms/:roomId/pings` | identity + membership | [services/api/src/routes/raceRooms.ts:4935](../../../services/api/src/routes/raceRooms.ts#L4935) |
+| POST | `/race-rooms/:roomId/pings/batch` | identity + membership | [services/api/src/routes/raceRooms.ts:5125](../../../services/api/src/routes/raceRooms.ts#L5125) |
+| GET | `/race-rooms/:roomId/pings/track` | identity + membership | [services/api/src/routes/raceRooms.ts:5325](../../../services/api/src/routes/raceRooms.ts#L5325) |
+| GET | `/race-rooms/:roomId/projection` | identity + membership | [services/api/src/routes/raceRooms.ts:5366](../../../services/api/src/routes/raceRooms.ts#L5366) |
+| POST | `/race-rooms/:roomId/checkpoints/:cpId/manual-stop` | identity + membership | [services/api/src/routes/raceRooms.ts:5419](../../../services/api/src/routes/raceRooms.ts#L5419) |
+| PATCH | `/race-rooms/:roomId/checkpoints/:cpId/visits/:visitIndex/resolved-source` | identity + membership | [services/api/src/routes/raceRooms.ts:5580](../../../services/api/src/routes/raceRooms.ts#L5580) |
+| GET | `/race-rooms/:roomId/tasks` | identity + membership | [services/api/src/routes/raceRooms.ts:5661](../../../services/api/src/routes/raceRooms.ts#L5661) |
+| POST | `/race-rooms/:roomId/tasks/:taskId/assign` | identity + membership | [services/api/src/routes/raceRooms.ts:5708](../../../services/api/src/routes/raceRooms.ts#L5708) |
+| POST | `/race-rooms/:roomId/tasks/:taskId/start` | identity + membership | [services/api/src/routes/raceRooms.ts:5785](../../../services/api/src/routes/raceRooms.ts#L5785) |
+| POST | `/race-rooms/:roomId/tasks/:taskId/complete` | identity + membership | [services/api/src/routes/raceRooms.ts:5846](../../../services/api/src/routes/raceRooms.ts#L5846) |
+| GET | `/race-rooms/:roomId/protocol-notes` | identity + membership | [services/api/src/routes/raceRooms.ts:5907](../../../services/api/src/routes/raceRooms.ts#L5907) |
+| POST | `/race-rooms/:roomId/protocol-notes` | identity + membership | [services/api/src/routes/raceRooms.ts:5938](../../../services/api/src/routes/raceRooms.ts#L5938) |
+| GET | `/race-rooms/:roomId/timeline` | identity + membership | [services/api/src/routes/raceRooms.ts:6009](../../../services/api/src/routes/raceRooms.ts#L6009) |
+| GET | `/race-rooms/:roomId/pings/history` | identity + membership | [services/api/src/routes/raceRooms.ts:6035](../../../services/api/src/routes/raceRooms.ts#L6035) |
+| GET | `/race-rooms/:roomId/pings/latest` | identity + membership | [services/api/src/routes/raceRooms.ts:6075](../../../services/api/src/routes/raceRooms.ts#L6075) |
 
 ## routingRoutes
 

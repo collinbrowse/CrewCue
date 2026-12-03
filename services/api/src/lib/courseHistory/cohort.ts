@@ -9,7 +9,7 @@
  */
 import type { RaceCourse } from "@crewcue/contracts";
 import { completeArrivalSeconds } from "./format.js";
-import { mapCheckpoints } from "./link.js";
+import { mapCheckpoints, roomFinish } from "./link.js";
 import type { StoredCourseHistoryEvent } from "./store.js";
 
 /** Past finishers needed on the mapped layout before history changes a plan or an ETA. */
@@ -21,8 +21,14 @@ export const COHORT_LIVE_BAND = 0.3;
 export const COHORT_LIVE_MIN_MATCHES = 4;
 
 export type Cohort = {
-  /** Room checkpoint ids every linked event maps, in course order (start and finish included). */
+  /**
+   * Room checkpoint ids every linked event maps, in course order, start first and finish last.
+   * On a course with no finish checkpoint the finish is its route's end, keyed by
+   * `routeEndFinishRowId` (no checkpoint of the course has that id).
+   */
   checkpointIds: string[];
+  /** Distance from the start of each of `checkpointIds` along the room's course. */
+  distancesMeters: number[];
   /** One row per past finisher: elapsed seconds at each of `checkpointIds`. */
   arrivals: number[][];
   eventIds: string[];
@@ -31,18 +37,30 @@ export type Cohort = {
 export function buildCohort(course: RaceCourse, events: readonly StoredCourseHistoryEvent[]): Cohort {
   const product = events.filter((e) => e.usage === "product");
   const mappings = product.map((e) => mapCheckpoints(course, e.event));
-  const checkpointIds = course.checkpoints.map((cp) => cp.id).filter((id) => mappings.every((m) => m.has(id)));
+  const finish = roomFinish(course);
+  const columns = [
+    ...course.checkpoints.map((cp) => ({ id: cp.id, distanceMeters: cp.distanceMetersFromStart ?? 0 })),
+    ...(finish.routeEndId !== undefined ? [{ id: finish.routeEndId, distanceMeters: finish.lengthMeters }] : [])
+  ].filter((column) => mappings.every((m) => m.has(column.id)));
+  // Every column is a share of the finish time, so a cohort without the finish (a course with no
+  // finish to read) has none.
+  const finishId = finish.routeEndId ?? course.checkpoints[finish.index]?.id;
+  const usable = product.length > 0 && finishId !== undefined && columns[columns.length - 1]?.id === finishId;
+  const kept = usable ? columns : [];
+  const checkpointIds = kept.map((column) => column.id);
   const arrivals: number[][] = [];
-  product.forEach(({ event }, i) => {
-    const mapping = mappings[i]!;
-    const indexOf = new Map(event.checkpoints.map((cp, j) => [cp.id, j]));
-    for (const effort of event.efforts) {
-      const full = completeArrivalSeconds(event, effort);
-      if (!full) continue;
-      arrivals.push(checkpointIds.map((id) => full[indexOf.get(mapping.get(id)!)!]!));
-    }
-  });
-  return { checkpointIds: product.length > 0 ? checkpointIds : [], arrivals, eventIds: product.map((e) => e.id) };
+  if (usable) {
+    product.forEach(({ event }, i) => {
+      const mapping = mappings[i]!;
+      const indexOf = new Map(event.checkpoints.map((cp, j) => [cp.id, j]));
+      for (const effort of event.efforts) {
+        const full = completeArrivalSeconds(event, effort);
+        if (!full) continue;
+        arrivals.push(checkpointIds.map((id) => full[indexOf.get(mapping.get(id)!)!]!));
+      }
+    });
+  }
+  return { checkpointIds, distancesMeters: kept.map((column) => column.distanceMeters), arrivals, eventIds: product.map((e) => e.id) };
 }
 
 export function cohortIsUsable(cohort: Cohort): boolean {

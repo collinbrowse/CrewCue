@@ -11,7 +11,13 @@
  */
 import type { RaceCourse } from "@crewcue/contracts";
 import type { CourseMetricPoint } from "@crewcue/map-core";
-import { recomputeRaceProjection, type ProjectionPreviousState } from "../../raceProjection.js";
+import {
+  finishCheckpointIndex,
+  reachesRouteEnd,
+  recomputeRaceProjection,
+  routeEndFinishRowId,
+  type ProjectionPreviousState
+} from "../../raceProjection.js";
 import {
   COURSE_HISTORY_FORMAT_VERSION,
   validateCourseHistoryEvent,
@@ -49,6 +55,8 @@ export function crewCueRoomToCourseHistoryEvent(input: CrewCueRoomInput): Course
   let previous: ProjectionPreviousState | null = null;
   let previousPing: (TrackPoint & { pingId: string }) | null = null;
   let last: ReturnType<typeof recomputeRaceProjection> | null = null;
+  // The first point at the route's end: the finish of a course with no finish checkpoint.
+  let reachedRouteEndAt: string | undefined;
   for (const [index, point] of track.entries()) {
     if (Date.parse(point.recordedAt) < startMs) {
       continue;
@@ -64,10 +72,26 @@ export function crewCueRoomToCourseHistoryEvent(input: CrewCueRoomInput): Course
       previous,
       routeMetricPoints: route
     });
+    if (
+      reachedRouteEndAt === undefined &&
+      reachesRouteEnd(previous?.lastProgressMeters, last.projection.progressMeters, last.projection.courseLengthMeters)
+    ) {
+      reachedRouteEndAt = point.recordedAt;
+    }
     previous = last.state;
     previousPing = ping;
   }
   if (!last) {
+    return null;
+  }
+
+  // The finish, by the projection's finish rule: the finish checkpoint, which the event format
+  // needs last, or, on a course whose checkpoints stop short of the route's end (no finish
+  // waypoint), the route's end, added as the event's finish. Its last aid is not the finish.
+  const courseLengthMeters = last.projection.courseLengthMeters;
+  const finishIndex = finishCheckpointIndex(course.checkpoints, courseLengthMeters);
+  const routeEndId = finishIndex < 0 ? routeEndFinishRowId(course.checkpoints, courseLengthMeters) : undefined;
+  if (finishIndex >= 0 ? finishIndex !== course.checkpoints.length - 1 : routeEndId === undefined) {
     return null;
   }
 
@@ -85,7 +109,7 @@ export function crewCueRoomToCourseHistoryEvent(input: CrewCueRoomInput): Course
       return; // never reached, or a GPS glitch put it out of order
     }
     const stop = row.totalActualStopSeconds ?? 0;
-    const isFinish = index === rows.length - 1;
+    const isFinish = index === finishIndex;
     const split: CourseHistorySplit = {
       checkpointId: row.checkpointId,
       inSeconds,
@@ -95,10 +119,19 @@ export function crewCueRoomToCourseHistoryEvent(input: CrewCueRoomInput): Course
     lastTime = split.outSeconds ?? inSeconds;
   });
 
-  const finishId = course.checkpoints[course.checkpoints.length - 1]!.id;
+  if (routeEndId !== undefined) {
+    const inSeconds = elapsed(reachedRouteEndAt);
+    if (inSeconds === null || inSeconds < lastTime) {
+      return null;
+    }
+    splits.push({ checkpointId: routeEndId, inSeconds });
+  }
+
+  const finishId = routeEndId ?? course.checkpoints[course.checkpoints.length - 1]!.id;
   if (splits[splits.length - 1]?.checkpointId !== finishId) {
     return null;
   }
+  const routeEnd = route[route.length - 1]!;
 
   const event: CourseHistoryEvent = {
     formatVersion: COURSE_HISTORY_FORMAT_VERSION,
@@ -106,13 +139,18 @@ export function crewCueRoomToCourseHistoryEvent(input: CrewCueRoomInput): Course
     sourceEventId: input.roomId,
     name: input.name,
     startTime: new Date(startMs).toISOString(),
-    checkpoints: course.checkpoints.map((cp) => ({
-      id: cp.id,
-      name: cp.title ?? cp.id,
-      distanceMeters: cp.distanceMetersFromStart ?? 0,
-      latitude: cp.latitude,
-      longitude: cp.longitude
-    })),
+    checkpoints: [
+      ...course.checkpoints.map((cp) => ({
+        id: cp.id,
+        name: cp.title ?? cp.id,
+        distanceMeters: cp.distanceMetersFromStart ?? 0,
+        latitude: cp.latitude,
+        longitude: cp.longitude
+      })),
+      ...(routeEndId !== undefined
+        ? [{ id: routeEndId, name: "Finish", distanceMeters: courseLengthMeters, latitude: routeEnd.latitude, longitude: routeEnd.longitude }]
+        : [])
+    ],
     efforts: [{ splits }]
   };
   const checked = validateCourseHistoryEvent(event);

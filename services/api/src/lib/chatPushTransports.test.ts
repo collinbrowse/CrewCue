@@ -303,6 +303,32 @@ test("platformRoutingTransport sends unconfigured platforms to the fallback", as
   assert.equal(result.delivered, 1);
 });
 
+test("platformRoutingTransport: a part that rejects devices without naming tokens leaves invalidTokens off", async () => {
+  const transport = platformRoutingTransport({
+    ios: async () => ({ delivered: 0, attempts: 1, failures: [], invalidDeviceIds: ["i"], invalidTokens: ["a"] }),
+    fallback: async () => ({ delivered: 0, attempts: 1, failures: [], invalidDeviceIds: ["w"] })
+  });
+  const result = await transport(
+    input([
+      { platform: "ios", token: "a", userId: "u", deviceId: "i" },
+      { platform: "web", token: "b", userId: "u", deviceId: "w" }
+    ])
+  );
+  assert.deepEqual(result.invalidDeviceIds.sort(), ["i", "w"]);
+  assert.equal(result.invalidTokens, undefined);
+
+  const named = await platformRoutingTransport({
+    ios: async () => ({ delivered: 0, attempts: 1, failures: [], invalidDeviceIds: ["i"], invalidTokens: ["a"] }),
+    fallback: async () => ({ delivered: 1, attempts: 1, failures: [], invalidDeviceIds: [] })
+  })(
+    input([
+      { platform: "ios", token: "a", userId: "u", deviceId: "i" },
+      { platform: "web", token: "b", userId: "u", deviceId: "w" }
+    ])
+  );
+  assert.deepEqual(named.invalidTokens, ["a"]);
+});
+
 test("env readers accept escaped and base64 keys", () => {
   const escaped = ecKey.replace(/\n/g, "\\n");
   assert.equal(normalizePem(escaped).trim(), ecKey.trim());
