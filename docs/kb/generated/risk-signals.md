@@ -9,7 +9,7 @@ Mechanical signals worth a human look. Each is a pointer, not a verdict; triage 
 | Room-scoped routes with no membership check detected | 1 |
 | Source files ≥ 800 lines | 21 |
 | In-process timers in the API | 4 |
-| API lib modules with no same-named test | 50 |
+| API lib modules with no same-named test | 51 |
 | Native features not passing on both platforms | 17 |
 | Files with TODO/FIXME/HACK | 0 |
 
@@ -41,7 +41,7 @@ Files over 800 lines concentrate merge conflicts and review misses.
 
 | File | Lines |
 | --- | --- |
-| [services/api/src/routes/raceRooms.ts](../../../services/api/src/routes/raceRooms.ts) | 6124 |
+| [services/api/src/routes/raceRooms.ts](../../../services/api/src/routes/raceRooms.ts) | 6134 |
 | [packages/client-core/Sources/CrewCueClientCore/RuntimeBridge.swift](../../../packages/client-core/Sources/CrewCueClientCore/RuntimeBridge.swift) | 2366 |
 | [apps/android/app/src/main/kotlin/com/crewcue/android/ui/ShellViewModel.kt](../../../apps/android/app/src/main/kotlin/com/crewcue/android/ui/ShellViewModel.kt) | 1649 |
 | [apps/android/app/src/main/kotlin/com/crewcue/android/ui/onboarding/RunnerSetupViewModel.kt](../../../apps/android/app/src/main/kotlin/com/crewcue/android/ui/onboarding/RunnerSetupViewModel.kt) | 1516 |
@@ -100,6 +100,7 @@ May still be covered through route tests; check before relying on it.
 - [services/api/src/lib/courseHistory/sources/fileImport.ts](../../../services/api/src/lib/courseHistory/sources/fileImport.ts)
 - [services/api/src/lib/courseHistory/store.ts](../../../services/api/src/lib/courseHistory/store.ts)
 - [services/api/src/lib/coursePreview.ts](../../../services/api/src/lib/coursePreview.ts)
+- [services/api/src/lib/devEnv.ts](../../../services/api/src/lib/devEnv.ts)
 - [services/api/src/lib/errorScrub.ts](../../../services/api/src/lib/errorScrub.ts)
 - [services/api/src/lib/finishedEffort.ts](../../../services/api/src/lib/finishedEffort.ts)
 - [services/api/src/lib/finishedEffortStore.ts](../../../services/api/src/lib/finishedEffortStore.ts)
