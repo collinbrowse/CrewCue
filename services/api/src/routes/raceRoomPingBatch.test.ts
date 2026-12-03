@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { AthletePingBatchResponse, RaceRoomPingTrackResponse } from "@crewcue/contracts";
+import type {
+  AthletePingBatchResponse,
+  RaceRoomLatestPingResponse,
+  RaceRoomPingTrackResponse,
+  RaceRoomProjection
+} from "@crewcue/contracts";
 import { buildApp } from "../app.js";
 import { lineStringRouteOverlayForCheckpoints } from "../lib/testCourseRouteLayer.js";
 import { getRoomPersistenceMode } from "../lib/roomPersistence.js";
@@ -373,6 +378,125 @@ test(
     assert.equal(result.replay.acceptedCount, 0);
     assert.ok(result.replay.results.every((r) => r.decision === "duplicate"), "a retry after the restart is recognised");
     assert.deepEqual(result.after.points.map((p) => p.recordedAt), times, "the retry stored nothing twice");
+  }
+);
+
+test(
+  "a phone that drains its outbox after an API restart moves crew forward and never rewinds them",
+  { skip: getRoomPersistenceMode() !== "postgres" && "needs Postgres (test:pg)", timeout: 60_000 },
+  async () => {
+    const app = buildApp();
+    await app.ready();
+    const athlete = app.jwt.sign(buildClaims("owner-user"));
+    const crew = app.jwt.sign(buildClaims("crew-user"));
+    const roomId = await createPaidActiveRoom(app, athlete);
+    await addCrewMember(app, roomId, athlete, crew);
+    const sample = (minutesAgo: number, latitude: number) => ({
+      latitude,
+      longitude: -70.0,
+      recordedAt: new Date(Date.now() - minutesAgo * 60 * 1000).toISOString(),
+      horizontalAccuracyMeters: 10
+    });
+    const p0 = sample(30, 42.0);
+    const p1 = sample(27, 42.0005);
+    const straggler = sample(24, 42.001); // queued on the phone but never sent before the restart
+    const p3 = sample(21, 42.0015);
+    const p4 = sample(1.75, 42.003);
+    const p5 = sample(1, 42.0035);
+
+    const sent = await postBatch(app, roomId, athlete, { points: [p0, p1, p3] });
+    assert.equal(sent.statusCode, 200);
+    assert.equal((sent.json() as AthletePingBatchResponse).acceptedCount, 3);
+    const latestBefore = await app.inject({
+      method: "GET",
+      url: `/race-rooms/${roomId}/pings/latest`,
+      headers: { authorization: `Bearer ${crew}` }
+    });
+    const before = (latestBefore.json() as RaceRoomLatestPingResponse).ping;
+    assert.equal(before?.recordedAt, p3.recordedAt);
+    await app.close();
+
+    // The API restarts (deploy, crash). The phone, back in signal, sends its outbox: a straggler
+    // older than what crew already see, a retry of the last sample (its response was lost), and
+    // two new samples. All the server knows about the runner must come back from Postgres.
+    const script = `
+      const { buildApp } = await import(process.argv[1]);
+      const [roomId, athlete, crew, pointsJson, replayJson] = process.argv.slice(2);
+      const app = buildApp();
+      await app.ready();
+      const headers = (t) => ({ authorization: "Bearer " + t });
+      const get = async (url) => (await app.inject({ method: "GET", url, headers: headers(crew) })).json();
+      const drain = await app.inject({
+        method: "POST",
+        url: "/race-rooms/" + roomId + "/pings/batch",
+        payload: { points: JSON.parse(pointsJson) },
+        headers: headers(athlete)
+      });
+      const singleReplay = await app.inject({
+        method: "POST",
+        url: "/race-rooms/" + roomId + "/pings",
+        payload: JSON.parse(replayJson),
+        headers: headers(athlete)
+      });
+      const out = {
+        drainStatus: drain.statusCode,
+        drain: drain.json(),
+        singleReplay: { status: singleReplay.statusCode, body: singleReplay.json() },
+        latest: await get("/race-rooms/" + roomId + "/pings/latest"),
+        projection: await get("/race-rooms/" + roomId + "/projection"),
+        track: await get("/race-rooms/" + roomId + "/pings/track")
+      };
+      process.stdout.write("\\nRESULT:" + JSON.stringify(out) + "\\n");
+      await app.close();
+      process.exit(0);
+    `;
+    const result = runInFreshProcess(script, [
+      roomId,
+      athlete,
+      crew,
+      JSON.stringify([straggler, p3, p4, p5]),
+      JSON.stringify(p4)
+    ]) as {
+      drainStatus: number;
+      drain: AthletePingBatchResponse;
+      singleReplay: { status: number; body: { reason?: string } };
+      latest: RaceRoomLatestPingResponse;
+      projection: RaceRoomProjection;
+      track: RaceRoomPingTrackResponse;
+    };
+
+    assert.equal(result.drainStatus, 200);
+    assert.deepEqual(
+      result.drain.results.map((r) => [r.decision, r.reason ?? null]),
+      [
+        ["rejected", "stale_recorded_at"],
+        ["duplicate", null],
+        ["accepted", null],
+        ["accepted", null]
+      ],
+      "the straggler is refused, the retry is recognised, the new samples land"
+    );
+    assert.equal(result.drain.acceptedCount, 2);
+    const newestId = result.drain.results[3]?.pingId;
+    assert.ok(newestId);
+
+    assert.equal(result.singleReplay.status, 422, "an older single ping after the restart is still refused");
+    assert.equal(result.singleReplay.body.reason, "stale_recorded_at");
+
+    // Crew see the newest sample, further along than before the restart.
+    assert.equal(result.latest.ping?.pingId, newestId);
+    assert.equal(result.latest.ping?.recordedAt, p5.recordedAt);
+    assert.ok(
+      (result.latest.ping?.progressMeters ?? 0) > (before?.progressMeters ?? Number.POSITIVE_INFINITY),
+      `progress moves forward: ${before?.progressMeters} -> ${result.latest.ping?.progressMeters}`
+    );
+    assert.equal(result.projection.asOfPingId, newestId);
+    assert.equal(result.projection.progressMeters, result.latest.ping?.progressMeters);
+    assert.deepEqual(
+      result.track.points.map((p) => p.recordedAt),
+      [p0, p1, p3, p4, p5].map((p) => p.recordedAt),
+      "the path has every accepted sample once, oldest first, and not the straggler"
+    );
   }
 );
 
