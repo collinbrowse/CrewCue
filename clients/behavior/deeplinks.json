@@ -340,6 +340,15 @@
       "android": "pass"
     },
     {
+      "id": "billing-web-checkout",
+      "entry": "crewcue://dev/billing-web-checkout",
+      "label": "crewcue.billing-web-checkout",
+      "sdk": "none",
+      "scope": "v1",
+      "ios": "fail",
+      "android": "fail"
+    },
+    {
       "id": "billing-redeem",
       "entry": "crewcue://dev/billing-redeem",
       "label": "crewcue.billing-redeem",
