@@ -1,13 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildApp } from "../app.js";
-import { isRoomPersistenceEnabled, loadRaceRoom } from "../lib/roomPersistence.js";
+import { getRoomPersistenceMode, isRoomPersistenceEnabled, loadRaceRoom } from "../lib/roomPersistence.js";
+import { runStepsInFreshProcess } from "../lib/testFreshProcess.js";
 import { load50kCourseWithAids } from "../lib/testCourseRouteLayer.js";
 import {
   ingestPersistedRaceRoomWithoutClobberForTests,
   ingestPersistedRaceRoomsWithoutClobberForTests
 } from "./raceRooms.js";
-import type { RaceCourseCheckpoint, RaceRoom, RaceRoomStopPlan, StopPlanNote } from "@crewcue/contracts";
+import type {
+  CrewScheduleSheet,
+  RaceCourseCheckpoint,
+  RaceRoom,
+  RaceRoomStopPlan,
+  StopPlanNote
+} from "@crewcue/contracts";
 
 const GOLDEN_CHECKPOINT_IDS = ["start", "aid-1", "aid-2", "aid-3", "finish"] as const;
 const RACE_START_AT = "2026-08-15T13:00:00.000Z";
@@ -700,3 +707,116 @@ test("stale getRaceRoom hydrate does not wipe a newer stop-plan on the next writ
 
   await app.close();
 });
+
+test(
+  "the runner's aid-station plan reaches crew unchanged after an API restart, and a crew edit then keeps it (Postgres)",
+  { skip: getRoomPersistenceMode() !== "postgres" && "needs Postgres (test:pg)", timeout: 60_000 },
+  async () => {
+    const app = buildApp();
+    await app.ready();
+    const owner = "owner-stopplan-restart";
+    const crew = "crew-stopplan-restart";
+    const ownerToken = app.jwt.sign(buildClaims(owner));
+    const crewToken = app.jwt.sign(buildClaims(crew));
+    const roomId = await createPaidRoom(app, ownerToken, "Aid plan survives restart");
+    const seeded = await put50kCourse(app, roomId, ownerToken);
+    const invite = await app.inject({
+      method: "POST",
+      url: `/race-rooms/${roomId}/invites`,
+      payload: { email: "crew@example.com", role: "crew_member" },
+      headers: { authorization: `Bearer ${ownerToken}` }
+    });
+    assert.equal(invite.statusCode, 201);
+    const accept = await app.inject({
+      method: "POST",
+      url: `/race-rooms/${roomId}/invites/accept`,
+      payload: { token: (invite.json() as { token: string }).token },
+      headers: { authorization: `Bearer ${crewToken}` }
+    });
+    assert.equal(accept.statusCode, 200);
+
+    const schedule = async (token: string) => {
+      const response = await app.inject({
+        method: "GET",
+        url: `/race-rooms/${roomId}/schedule`,
+        headers: { authorization: `Bearer ${token}` }
+      });
+      assert.equal(response.statusCode, 200);
+      return response.json() as CrewScheduleSheet;
+    };
+    const baseline = await schedule(crewToken);
+    const aid1PlannedBefore = checkpointById(seeded, "aid-1").plannedStopSeconds ?? 0;
+
+    // The runner plans a 10-minute stop at aid 1, and 4 extra minutes plus notes at aid 2.
+    const stops = await app.inject({
+      method: "PATCH",
+      url: `/race-rooms/${roomId}/checkpoint-stops`,
+      payload: { stops: [{ checkpointId: "aid-1", plannedStopSeconds: 600 }] },
+      headers: { authorization: `Bearer ${ownerToken}` }
+    });
+    assert.equal(stops.statusCode, 200);
+    const aid2Plan = await putStopPlan(app, roomId, "aid-2", ownerToken, {
+      delayOverrideSeconds: 240,
+      athleteNotes: { body: "Swap to the dry socks in the drop bag" },
+      planNotes: { id: "note-plan-aid-2-restart", body: "Crew car on the left past the tent" }
+    });
+    assert.equal(aid2Plan.statusCode, 200);
+
+    const plansBefore = (await getStopPlans(app, roomId, crewToken)).json() as { stopPlans: RaceRoomStopPlan[] };
+    const scheduleBefore = await schedule(crewToken);
+    await app.close();
+
+    // The API restarts. Crew open the race, then one of them adds a delay at aid 3. Nothing of the
+    // room is in memory: the plan must come back from Postgres, and the crew write must not lose it.
+    const [plansAfter, scheduleAfter, roomAfter, crewEdit, plansAfterEdit, scheduleAfterEdit] = runStepsInFreshProcess([
+      { method: "GET", url: `/race-rooms/${roomId}/stop-plans`, user: crew },
+      { method: "GET", url: `/race-rooms/${roomId}/schedule`, user: crew },
+      { method: "GET", url: `/race-rooms/${roomId}`, user: crew },
+      { method: "PUT", url: `/race-rooms/${roomId}/stop-plans/aid-3`, user: crew, payload: { delayOverrideSeconds: 60 } },
+      { method: "GET", url: `/race-rooms/${roomId}/stop-plans`, user: owner },
+      { method: "GET", url: `/race-rooms/${roomId}/schedule`, user: owner }
+    ]);
+
+    assert.equal(plansAfter?.status, 200);
+    assert.deepEqual(plansAfter?.body, plansBefore, "crew read the same aid plan after the restart");
+    const aid2 = plansBefore.stopPlans.find((plan) => plan.checkpointId === "aid-2");
+    assert.equal(aid2?.delayOverrideSeconds, 240);
+    assert.equal(aid2?.athleteNotes?.body, "Swap to the dry socks in the drop bag");
+    assert.equal(aid2?.planNotes?.body, "Crew car on the left past the tent");
+
+    const rows = (sheet: CrewScheduleSheet) =>
+      sheet.stops.map((stop) => ({
+        checkpointId: stop.checkpointId,
+        clockArrivalAt: stop.clockArrivalAt,
+        elapsedSeconds: stop.elapsedSeconds,
+        plannedStoppageSeconds: stop.plannedStoppageSeconds,
+        delayOverrideSeconds: stop.delayOverrideSeconds ?? null
+      }));
+    assert.equal(scheduleAfter?.status, 200);
+    assert.deepEqual(rows(scheduleAfter?.body as CrewScheduleSheet), rows(scheduleBefore), "crew see the same arrival times");
+    const elapsed = (sheet: CrewScheduleSheet, id: string) =>
+      sheet.stops.find((stop) => stop.checkpointId === id)!.elapsedSeconds;
+    const afterSheet = scheduleAfter?.body as CrewScheduleSheet;
+    assert.equal(
+      elapsed(afterSheet, "aid-3"),
+      elapsed(baseline, "aid-3") + (600 - aid1PlannedBefore) + 240,
+      "aid 3 is still pushed back by the longer aid 1 stop and the aid 2 delay"
+    );
+    assert.equal(roomAfter?.status, 200);
+    assert.equal(checkpointById((roomAfter?.body as { room: RaceRoom }).room, "aid-1").plannedStopSeconds, 600);
+
+    assert.equal(crewEdit?.status, 200, "crew can still edit the plan after the restart");
+    assert.equal(plansAfterEdit?.status, 200);
+    const editedPlans = (plansAfterEdit?.body as { stopPlans: RaceRoomStopPlan[] }).stopPlans;
+    assert.deepEqual(
+      editedPlans.find((plan) => plan.checkpointId === "aid-2"),
+      aid2,
+      "the crew edit at aid 3 keeps the runner's aid 2 plan"
+    );
+    assert.equal(editedPlans.find((plan) => plan.checkpointId === "aid-3")?.delayOverrideSeconds, 60);
+    const editedSheet = scheduleAfterEdit?.body as CrewScheduleSheet;
+    assert.equal(scheduleAfterEdit?.status, 200);
+    assert.equal(editedSheet.stops.find((stop) => stop.checkpointId === "aid-1")?.plannedStoppageSeconds, 600);
+    assert.equal(elapsed(editedSheet, "finish"), elapsed(afterSheet, "finish") + 60, "the finish moves by the new delay only");
+  }
+);
