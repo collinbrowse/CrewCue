@@ -112,7 +112,15 @@ private func json(status: Int, _ body: String) -> HTTPResponse {
 }
 
 @Test func startNeverOpensAPageThatIsntStripeCheckout() async {
-    for url in ["https://evil.example/pay", "http://checkout.stripe.com/c/pay/x", "https://checkout.stripe.com.evil.example/x", "https://user@checkout.stripe.com/x"] {
+    for url in [
+        "https://evil.example/pay",
+        "http://checkout.stripe.com/c/pay/x",
+        "https://checkout.stripe.com.evil.example/x",
+        "https://user@checkout.stripe.com/x",
+        "https://:@checkout.stripe.com/x",
+        "https://checkout%2Estripe.com/x",
+        "https://checkout.stripe.com:443/x"
+    ] {
         let transport = WebCheckoutTransport(checkout: json(status: 201, #"{"url":"\#(url)","expiresAt":"2026-12-04T01:00:00.000Z"}"#))
         let start = await WebCheckoutFlow.start(graph: graph(transport), roomId: "room-1", product: .racePass)
         #expect(start == .failed(WebCheckoutErrors.badCheckoutPage), "\(url)")
@@ -131,6 +139,19 @@ private func json(status: Int, _ body: String) -> HTTPResponse {
     let start = await WebCheckoutFlow.start(graph: graph(transport), roomId: "room-1", product: .racePass)
     #expect(start == .failed(WebCheckoutErrors.alreadyCovered))
     #expect(WebCheckoutErrors.alreadyCovered.message == "This race already has that. Pull to refresh.")
+}
+
+@Test func startShowsPurchaseCopyWhenStripeOrTheAnswerFails() async {
+    for response in [
+        json(status: 502, #"{"error":"Checkout unavailable","code":"web_checkout_failed"}"#),
+        json(status: 201, #"{"nope":true}"#),
+        json(status: 201, #"{"url":"","expiresAt":"2026-12-04T01:00:00.000Z"}"#)
+    ] {
+        let transport = WebCheckoutTransport(checkout: response)
+        let start = await WebCheckoutFlow.start(graph: graph(transport), roomId: "room-1", product: .racePass)
+        #expect(start == .failed(WebCheckoutErrors.badCheckoutPage))
+        #expect(WebCheckoutErrors.badCheckoutPage.message == "Couldn't complete the purchase.")
+    }
 }
 
 @Test func startOfflineSaysPurchasesNeedTheNetwork() async {
@@ -154,6 +175,16 @@ private func json(status: Int, _ body: String) -> HTTPResponse {
     #expect(WebCheckoutReturnLink.parse(app) == WebCheckoutReturn(roomId: "room-1", result: .cancelled))
     let appSlash = try #require(URL(string: "crewcue://paid/room-1/"))
     #expect(WebCheckoutReturnLink.parse(appSlash) == WebCheckoutReturn(roomId: "room-1", result: .paid))
+    let appCase = try #require(URL(string: "CrewCue://PAID/room-1"))
+    #expect(WebCheckoutReturnLink.parse(appCase) == WebCheckoutReturn(roomId: "room-1", result: .paid))
+    let sameTwice = try #require(URL(string: "https://collinbrowse.github.io/crewcue/paid/?room=room-1&room=room-1"))
+    #expect(WebCheckoutReturnLink.parse(sameTwice) == WebCheckoutReturn(roomId: "room-1", result: .paid))
+}
+
+@Test func aReturnLinkForAnotherRaceIsIgnored() throws {
+    let link = try #require(URL(string: "crewcue://paid/other-room?result=paid"))
+    #expect(WebCheckoutReturnLink.parse(link, awaitingRoomId: "room-1") == nil)
+    #expect(WebCheckoutReturnLink.parse(link, awaitingRoomId: "other-room") == WebCheckoutReturn(roomId: "other-room", result: .paid))
 }
 
 @Test func returnLinkRefusesAnythingElse() throws {
@@ -170,6 +201,10 @@ private func json(status: Int, _ body: String) -> HTTPResponse {
         "crewcue://join/123456",
         "crewcue://paid/",
         "crewcue://paid/a/b",
+        "crewcue://paid/room-1?result=paid&result=cancelled",
+        "crewcue://paid:80/room-1",
+        "https://collinbrowse%2Egithub.io/crewcue/paid/?room=room-1",
+        "crewcue://pa%69d/room-1",
         "crewcue://paid/room 1",
         "https://user@collinbrowse.github.io/crewcue/paid/?room=room-1",
         "https://collinbrowse.github.io/crewcue/paid/?room=\(String(repeating: "a", count: 65))"
@@ -213,6 +248,14 @@ private func json(status: Int, _ body: String) -> HTTPResponse {
         Issue.record("expected unlocked, got \(phase)")
         return
     }
+}
+
+@Test func offlineReturnsKeepTheirMeaning() async {
+    struct Offline: HTTPTransport {
+        func send(_ request: HTTPRequest) async throws -> HTTPResponse { throw URLError(.notConnectedToInternet) }
+    }
+    #expect(await BillingFlow.webReturn(graph: graph(Offline()), roomId: "room-1", product: .racePass, result: .cancelled, poll: instantPoll) == .cancelled)
+    #expect(await BillingFlow.webReturn(graph: graph(Offline()), roomId: "room-1", product: .racePass, result: nil, poll: instantPoll) == .awaitingWeb(.racePass))
 }
 
 @Test func foregroundWithoutALinkReadsOnceAndKeepsWaiting() async {

@@ -59,8 +59,11 @@ public struct WebCheckoutSession: Equatable, Sendable {
     /// Stripe's hosted checkout. The app opens nothing else, whatever the API returns.
     public static let checkoutHost = "checkout.stripe.com"
 
+    /// The raw text must start `https://checkout.stripe.com` (any case) and then a path, query,
+    /// fragment or the end, so no encoded or decorated host (`%2E`, userinfo, a port) gets through.
     public static func isCheckoutURL(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "https" && url.host?.lowercased() == checkoutHost && url.user == nil && url.port == nil
+        WebCheckoutReturnLink.rawAuthority(url.absoluteString, is: "https://" + checkoutHost, allowPort: false)
+            && url.host?.lowercased() == checkoutHost
     }
 }
 
@@ -126,6 +129,11 @@ public enum WebCheckoutFlow {
             return .useStore
         } catch let http as ClientHTTPError where http.status == 409 && http.reason == "product_not_offered" {
             return .failed(WebCheckoutErrors.alreadyCovered)
+        } catch let http as ClientHTTPError where http.status == 502 {
+            // Stripe refused or didn't answer, or the API's answer had no page.
+            return .failed(WebCheckoutErrors.badCheckoutPage)
+        } catch is DecodingError {
+            return .failed(WebCheckoutErrors.badCheckoutPage)
         } catch {
             return .failed(BillingErrors.userFacing(error))
         }
@@ -177,13 +185,15 @@ public enum WebCheckoutReturnLink {
         guard let result = resultValue(items) else { return nil }
         switch scheme {
         case "https":
-            guard components.host?.lowercased() == pageParts.host,
+            guard rawAuthority(raw, is: "https://" + pageParts.host, allowPort: true),
+                  components.host?.lowercased() == pageParts.host,
                   components.port == nil || components.port == 443,
                   pathMatches(components.percentEncodedPath),
                   let room = single(items.filter { $0.name == roomQueryItem }.map { $0.value ?? "" }) else { return nil }
             return WebCheckoutReturn(roomId: room, result: result)
         case InviteLink.appScheme:
-            guard components.host?.lowercased() == appHost, components.port == nil else { return nil }
+            guard rawAuthority(raw, is: "\(InviteLink.appScheme)://\(appHost)", allowPort: false),
+                  components.host?.lowercased() == appHost, components.port == nil else { return nil }
             var path = components.percentEncodedPath
             if path.hasSuffix("/") { path.removeLast() }
             guard path.hasPrefix("/") else { return nil }
@@ -192,6 +202,23 @@ public enum WebCheckoutReturnLink {
         default:
             return nil
         }
+    }
+
+    /// `parse`, but only for the race the paywall is waiting on. Any website or app can open
+    /// `crewcue://paid/<id>`; a link for another race is ignored, so it never shows payment copy.
+    public static func parse(_ url: URL, awaitingRoomId: String) -> WebCheckoutReturn? {
+        guard let link = parse(url), link.roomId == awaitingRoomId else { return nil }
+        return link
+    }
+
+    /// The raw text starts with exactly this scheme and host (any case), then a path, query,
+    /// fragment or the end (or a port, when allowed). Catches what a parser would decode into the
+    /// same host, such as `%2E`, the way `InviteLink` does.
+    static func rawAuthority(_ raw: String, is expected: String, allowPort: Bool) -> Bool {
+        let lower = raw.lowercased()
+        guard lower.hasPrefix(expected.lowercased()) else { return false }
+        guard let next = lower.dropFirst(expected.count).first else { return true }
+        return (allowPort ? "/?#:" : "/?#").contains(next)
     }
 
     private static let pageParts: (host: String, segments: [String]) = {
