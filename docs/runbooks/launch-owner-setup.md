@@ -212,9 +212,14 @@ After the first release build:
 
 iPhone buyers in the US pay on the web through Stripe instead of the App Store (Apple can't take a cut of those sales until the Epic v. Apple remand sets a rate). Android and other countries keep buying in the app. The API side is `POST /race-rooms/:roomId/billing/web-checkout` and `POST /billing/stripe` ([billing.md](../api/billing.md)). Web checkout stays off until every value below is set.
 
-1. [ ] Create a Stripe account. Stay in **test mode** for staging. Set the public business name and statement descriptor (for example `CREWCUE`), and the support email from step 9.
+1. [ ] Create a Stripe account. Stay in **test mode** (or a sandbox, Stripe's newer test mode; keys still start `sk_test_`) for staging. Set the public business name and statement descriptor (for example `CREWCUE`), and the support email from step 9.
 2. [ ] **Product catalog → Add product**, three times, each a **one-off** price in USD matching the store prices: Race Pass `$14.99`, Full Crew upgrade `$9.99`, Race Pass + Full Crew `$19.99`. Copy each price id (`price_…`).
-3. [ ] **Developers → Webhooks → Add endpoint**: URL `https://crewcue-staging.up.railway.app/billing/stripe`, events `checkout.session.completed`, `charge.refunded`, `charge.dispute.closed`. Copy the signing secret (`whsec_…`).
+3. [ ] Webhook. Stripe calls these **event destinations**, in Workbench:
+   1. **Developers → Workbench** (or the `>_` button at the bottom of the dashboard) → **Webhooks** tab → **Create an event destination**.
+   2. Events from **Your account** (not Connected accounts); keep the default API version.
+   3. Select only `checkout.session.completed`, `charge.refunded` and `charge.dispute.closed`.
+   4. Destination type **Webhook endpoint**, URL `https://crewcue-staging.up.railway.app/billing/stripe`, name it `CrewCue staging`, then **Create destination**.
+   5. On the destination's page, **Signing secret → Reveal**, and copy the `whsec_…` value.
 4. [ ] **Settings → Payment methods**: leave Cards on and turn on Apple Pay and Google Pay (both run on cards; the API asks Stripe for card payments only).
 5. [ ] Railway **staging** variables (an agent can set these once you hand over the values):
 
