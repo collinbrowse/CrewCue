@@ -1,21 +1,38 @@
 /**
- * Billing (#649): RevenueCat webhook, the room billing view the apps poll, the
- * admin comp, and the debug fake purchase.
+ * Billing (#649): RevenueCat webhook, Stripe web checkout and its webhook, the room billing
+ * view the apps poll, the admin comp, and the debug fake purchase.
  *
- * Purchases are consumables attached to one race room. The webhook is the only
- * production path that marks a room paid; the apps never mark it themselves.
+ * Purchases are consumables attached to one race room. The webhooks are the only
+ * production paths that mark a room paid; the apps never mark it themselves.
  */
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { z } from "zod";
-import type { RaceRoom } from "@crewcue/contracts";
+import type { RaceRoom, RaceRoomBilling } from "@crewcue/contracts";
 import {
   billingViewOf,
   entitlementFromGrants,
   isBillingProductId,
+  offersFor,
   parseRevenueCatEvent,
   type BillingGrant
 } from "../lib/billingEntitlement.js";
+import {
+  createWebCheckoutSession,
+  isLiveStripeKey,
+  isWebCheckoutAvailable,
+  parseStripeEvent,
+  readWebCheckoutConfig,
+  storedStripePayload,
+  verifyStripeSignature
+} from "../lib/stripeCheckout.js";
+
+/**
+ * How long a refund or dispute for a payment the API hasn't stored is sent back for retry. Only
+ * a purchase still on its way explains one, and that takes minutes; past this, the charge isn't
+ * a CrewCue purchase (another product on the same Stripe account) and is acknowledged.
+ */
+const UNKNOWN_TRANSACTION_RETRY_SECONDS = 60 * 60;
 import { isManualBillingAllowed } from "../lib/billingEnv.js";
 import {
   forgetWebhookEvent,
@@ -36,6 +53,11 @@ function secretMatches(expected: string | undefined, provided: string | string[]
   const a = Buffer.from(want);
   const b = Buffer.from(got.trim());
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** The billing view every billing route answers with, plus whether web checkout is on. */
+function billingResponse(room: RaceRoom): RaceRoomBilling {
+  return { ...billingViewOf(room), webCheckout: { available: isWebCheckoutAvailable() } };
 }
 
 /** Recompute one room's entitlement from all of its grants, under the room lock. */
@@ -101,6 +123,8 @@ const compInput = z.object({
 const devPurchaseInput = z.object({
   productId: z.string().refine(isBillingProductId, "Unknown product")
 });
+
+const webCheckoutInput = devPurchaseInput;
 
 export async function billingRoutes(app: FastifyInstance) {
   /**
@@ -203,6 +227,171 @@ export async function billingRoutes(app: FastifyInstance) {
     }
   });
 
+  /**
+   * Stripe webhook. No JWT: the `Stripe-Signature` header must sign the raw body with
+   * `STRIPE_WEBHOOK_SECRET`. Its own scope reads JSON as a raw buffer (the signature covers the
+   * exact bytes); no other route sees that parser.
+   */
+  app.register(async (scope) => {
+    scope.addContentTypeParser("application/json", { parseAs: "buffer" }, (_request, body, done) => done(null, body));
+    scope.post("/billing/stripe", async (request, reply) => {
+      const secret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+      // The secret key says which Stripe mode this API takes; without it no event is trusted.
+      if (!secret || !process.env.STRIPE_SECRET_KEY?.trim()) {
+        request.log.error("billing_stripe_webhook_not_configured");
+        return reply.code(503).send({ error: "Billing webhook not configured" });
+      }
+      const raw = request.body;
+      if (!Buffer.isBuffer(raw)) {
+        return reply.code(400).send({ error: "Invalid webhook payload" });
+      }
+      if (!verifyStripeSignature(raw, request.headers["stripe-signature"], secret)) {
+        request.log.warn("billing_stripe_bad_signature");
+        return reply.code(401).send({ error: "Unauthorized" });
+      }
+      let body: unknown;
+      try {
+        body = JSON.parse(raw.toString("utf8"));
+      } catch {
+        return reply.code(400).send({ error: "Invalid webhook payload" });
+      }
+      const event = parseStripeEvent(body);
+      if (!event) {
+        return reply.code(400).send({ error: "Invalid webhook payload" });
+      }
+      // A test-mode event never touches a live API, and a live one never a test API.
+      if (event.livemode !== isLiveStripeKey(process.env.STRIPE_SECRET_KEY)) {
+        request.log.warn({ billing: { eventId: event.eventId, livemode: event.livemode } }, "billing_stripe_mode_mismatch");
+        return reply.send({ ok: true, ignored: true });
+      }
+
+      const fresh = await recordWebhookEvent({
+        eventId: event.eventId,
+        eventType: event.type,
+        transactionId: event.transactionId,
+        roomId: event.roomId,
+        outcome: "received",
+        payload: storedStripePayload(event)
+      });
+      if (!fresh) {
+        request.log.info({ billing: { eventId: event.eventId, type: event.type } }, "billing_webhook_duplicate");
+        return reply.send({ ok: true, duplicate: true });
+      }
+      if (event.action === "ignore" || !event.transactionId) {
+        await updateWebhookEventOutcome(event.eventId, "ignored");
+        return reply.send({ ok: true, ignored: true });
+      }
+
+      try {
+        // Refunds and disputes name only the payment: the stored grant has the product and room.
+        const stored = await getBillingGrant(event.transactionId);
+        const productId = event.productId ?? stored?.productId;
+        if (!productId) {
+          const logged = { billing: { eventId: event.eventId, type: event.type, transactionId: event.transactionId } };
+          const ageSeconds = event.created === undefined ? 0 : Date.now() / 1000 - event.created;
+          if (ageSeconds > UNKNOWN_TRANSACTION_RETRY_SECONDS) {
+            await updateWebhookEventOutcome(event.eventId, "unknown_transaction");
+            request.log.warn(logged, "billing_stripe_unknown_transaction");
+            return reply.send({ ok: true, ignored: true });
+          }
+          // A refund or dispute that arrived before its purchase (Stripe doesn't promise order):
+          // forget it and answer non-2xx so Stripe's retry applies it once the grant exists.
+          await forgetWebhookEvent(event.eventId);
+          request.log.warn(logged, "billing_stripe_unknown_transaction_retry");
+          return reply.code(409).send({ error: "Unknown transaction; retry later", code: "unknown_transaction" });
+        }
+        // A completed session never brings back a payment that was refunded or lost in a dispute
+        // (its retry can land after the refund). Only a won dispute grants a revoked payment again.
+        if (event.type === "checkout.session.completed" && stored?.status === "revoked") {
+          await updateWebhookEventOutcome(event.eventId, "already_revoked");
+          return reply.send({ ok: true, duplicate: true });
+        }
+        const knownRoom = event.roomId ? await getRaceRoom(event.roomId) : undefined;
+        const targetRoomId = knownRoom?.id ?? stored?.roomId ?? undefined;
+        const grant = {
+          transactionId: event.transactionId,
+          roomId: targetRoomId ?? null,
+          productId,
+          appUserId: event.userId ?? stored?.appUserId ?? null,
+          source: "stripe" as const,
+          status: event.action === "grant" ? ("active" as const) : ("revoked" as const),
+          store: "stripe_web",
+          environment: event.livemode ? "PRODUCTION" : "SANDBOX"
+        };
+        if (!targetRoomId) {
+          // Kept for support (the runner paid; a person can attach it) but never applied.
+          await upsertBillingGrant(grant);
+          await updateWebhookEventOutcome(event.eventId, "unknown_room");
+          request.log.warn(
+            {
+              billing: {
+                eventId: event.eventId,
+                transactionId: event.transactionId,
+                productId,
+                roomId: event.roomId ?? null,
+                appUserId: grant.appUserId
+              }
+            },
+            "billing_webhook_unknown_room"
+          );
+          return reply.send({ ok: true, unknownRoom: true });
+        }
+        const { room, changed } = await applyBillingGrant(grant, request.log);
+        await updateWebhookEventOutcome(event.eventId, changed ? "applied" : "duplicate_transaction");
+        return reply.send({ ok: true, duplicate: !changed, entitlement: room?.entitlement });
+      } catch (err) {
+        // Let Stripe's retry apply it.
+        await forgetWebhookEvent(event.eventId).catch(() => undefined);
+        throw err;
+      }
+    });
+  });
+
+  /**
+   * Web checkout: a Stripe Checkout Session for one product on this room. Members only, and only
+   * a product in the room's offers, so a paid room is never sold its pass again. The app opens
+   * the returned URL in Safari and polls the billing view; only the Stripe webhook unlocks.
+   */
+  app.post("/race-rooms/:roomId/billing/web-checkout", async (request, reply) => {
+    if (!request.identity) {
+      return reply.code(401).send({ error: "Unauthorized" });
+    }
+    const config = readWebCheckoutConfig();
+    if (!config) {
+      return reply.code(503).send({ error: "Web checkout unavailable", code: "web_checkout_unavailable" });
+    }
+    const roomId = (request.params as { roomId: string }).roomId;
+    const room = await getRaceRoom(roomId);
+    if (!room) {
+      return reply.code(404).send({ error: "Race room not found" });
+    }
+    if (!room.memberships.some((member) => member.userId === request.identity?.sub)) {
+      return reply.code(403).send({ error: "Forbidden" });
+    }
+    const parsed = webCheckoutInput.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid checkout payload" });
+    }
+    if (!offersFor(room).includes(parsed.data.productId)) {
+      return reply.code(409).send({ error: "Product not offered", code: "product_not_offered", offers: offersFor(room) });
+    }
+    try {
+      const session = await createWebCheckoutSession(config, {
+        roomId: room.id,
+        productId: parsed.data.productId,
+        userId: request.identity.sub
+      });
+      request.log.info(
+        { billing: { roomId: room.id, productId: parsed.data.productId, sessionId: session.id } },
+        "billing_web_checkout_created"
+      );
+      return reply.code(201).send({ url: session.url, expiresAt: session.expiresAt });
+    } catch (err) {
+      request.log.error({ err }, "billing_web_checkout_failed");
+      return reply.code(502).send({ error: "Checkout unavailable", code: "web_checkout_failed" });
+    }
+  });
+
   /** Members only, not entitlement-gated: the paywall and the post-purchase poll read it. */
   app.get("/race-rooms/:roomId/billing", async (request, reply) => {
     if (!request.identity) {
@@ -216,7 +405,7 @@ export async function billingRoutes(app: FastifyInstance) {
     if (!room.memberships.some((member) => member.userId === request.identity?.sub)) {
       return reply.code(403).send({ error: "Forbidden" });
     }
-    return reply.send(billingViewOf(room));
+    return reply.send(billingResponse(room));
   });
 
   /**
@@ -250,7 +439,7 @@ export async function billingRoutes(app: FastifyInstance) {
     if (!updated) {
       return reply.code(404).send({ error: "Race room not found" });
     }
-    return reply.send(billingViewOf(updated));
+    return reply.send(billingResponse(updated));
   });
 
   /**
@@ -290,6 +479,6 @@ export async function billingRoutes(app: FastifyInstance) {
     if (!updated) {
       return reply.code(404).send({ error: "Race room not found" });
     }
-    return reply.send(billingViewOf(updated));
+    return reply.send(billingResponse(updated));
   });
 }
