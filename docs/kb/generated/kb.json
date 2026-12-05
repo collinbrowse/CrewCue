@@ -68,28 +68,35 @@
       "path": "/billing/revenuecat",
       "guard": "none detected",
       "file": "services/api/src/routes/billingRoutes.ts",
-      "line": 111
+      "line": 135
+    },
+    {
+      "method": "POST",
+      "path": "/race-rooms/:roomId/billing/web-checkout",
+      "guard": "identity + membership",
+      "file": "services/api/src/routes/billingRoutes.ts",
+      "line": 355
     },
     {
       "method": "GET",
       "path": "/race-rooms/:roomId/billing",
       "guard": "identity + membership",
       "file": "services/api/src/routes/billingRoutes.ts",
-      "line": 207
+      "line": 396
     },
     {
       "method": "POST",
       "path": "/billing/admin/comp",
       "guard": "none detected",
       "file": "services/api/src/routes/billingRoutes.ts",
-      "line": 226
+      "line": 415
     },
     {
       "method": "POST",
       "path": "/race-rooms/:roomId/billing/dev-purchase",
       "guard": "identity + membership",
       "file": "services/api/src/routes/billingRoutes.ts",
-      "line": 260
+      "line": 449
     },
     {
       "method": "GET",
@@ -1135,6 +1142,12 @@
     "STRAVA_REDIRECT_URI": [
       "services/api/src/lib/strava/stravaClient.ts"
     ],
+    "STRIPE_SECRET_KEY": [
+      "services/api/src/routes/billingRoutes.ts"
+    ],
+    "STRIPE_WEBHOOK_SECRET": [
+      "services/api/src/routes/billingRoutes.ts"
+    ],
     "SYNC_STALE_AFTER_SECONDS": [
       "services/api/src/routes/ws5SyncRoutes.ts",
       "services/api/src/routes/ws6CommandCenterRoutes.ts"
@@ -1148,7 +1161,7 @@
     "roomScopedIdentityOnly": 1,
     "large": 21,
     "timers": 4,
-    "untestedLib": 51,
+    "untestedLib": 52,
     "parityGaps": 17
   }
 }
