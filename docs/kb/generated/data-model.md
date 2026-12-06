@@ -3,11 +3,11 @@
 
 Postgres schema rebuilt from `services/api/db/migrations` in order, and the API files that name each table. In `PERSISTENCE_MODE=memory` none of these tables exist; the same stores keep state in process.
 
-**24 tables** from 26 migrations. Dropped: `chat_channel_envelopes`, `chat_device_keys`, `chat_identity_backup`, `chat_push_tokens`, `chat_room_crypto_state`, `chat_user_identity`.
+**24 tables** from 27 migrations. Dropped: `chat_channel_envelopes`, `chat_device_keys`, `chat_identity_backup`, `chat_push_tokens`, `chat_room_crypto_state`, `chat_user_identity`.
 
 ## `billing_grants`
 
-Created in [services/api/db/migrations/0019_billing_grants.sql](../../../services/api/db/migrations/0019_billing_grants.sql).
+Created in [services/api/db/migrations/0019_billing_grants.sql](../../../services/api/db/migrations/0019_billing_grants.sql). Altered in [services/api/db/migrations/0028_billing_grants_stripe_source.sql](../../../services/api/db/migrations/0028_billing_grants_stripe_source.sql).
 
 | Column | Type |
 | --- | --- |
@@ -44,7 +44,7 @@ Created in [services/api/db/migrations/0019_billing_grants.sql](../../../service
 
 Primary key: `event_id`.
 
-Read/written by: [services/api/src/lib/billingStore.ts](../../../services/api/src/lib/billingStore.ts).
+Read/written by: [services/api/src/lib/billingStore.ts](../../../services/api/src/lib/billingStore.ts), [services/api/src/lib/stripeCheckout.ts](../../../services/api/src/lib/stripeCheckout.ts).
 
 ## `chat_messages`
 

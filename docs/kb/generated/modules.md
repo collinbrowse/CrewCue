@@ -23,7 +23,7 @@ Which `lib/` modules each route file imports directly.
 | [services/api/src/routes/accountRoutes.ts](../../../services/api/src/routes/accountRoutes.ts) | `accountDeletion.ts`, `activityHistoryStore.ts`, `pacingEstimateStore.ts`, `raceTeaser.ts`, `stravaConnectionStore.ts` |
 | [services/api/src/routes/activityHistory.ts](../../../services/api/src/routes/activityHistory.ts) | `activityFileHistory.ts`, `activityHistoryStore.ts`, `bodyLimits.ts`, `gpxActivityHistory.ts`, `gpxLimits.ts`, `uploadJobs.ts`, `uploadParse.ts`, `zipArchive.ts` |
 | [services/api/src/routes/analyticsRoutes.ts](../../../services/api/src/routes/analyticsRoutes.ts) | — |
-| [services/api/src/routes/billingRoutes.ts](../../../services/api/src/routes/billingRoutes.ts) | `billingEntitlement.ts`, `billingEnv.ts`, `billingStore.ts` |
+| [services/api/src/routes/billingRoutes.ts](../../../services/api/src/routes/billingRoutes.ts) | `billingEntitlement.ts`, `billingEnv.ts`, `billingStore.ts`, `stripeCheckout.ts` |
 | [services/api/src/routes/chatRoutes.ts](../../../services/api/src/routes/chatRoutes.ts) | `billingEntitlement.ts`, `bodyLimits.ts`, `chatLive.ts`, `chatMessageStore.ts`, `chatPersistence.ts`, `chatPhotoStore.ts`, `chatPushDispatch.ts`, `planAuthority.ts` |
 | [services/api/src/routes/courseGpxRoutes.ts](../../../services/api/src/routes/courseGpxRoutes.ts) | `bodyLimits.ts`, `coursePreview.ts`, `gpxLimits.ts`, `uploadParse.ts` |
 | [services/api/src/routes/health.ts](../../../services/api/src/routes/health.ts) | `roomPersistence.ts` |
@@ -47,15 +47,15 @@ High fan-in modules are where a change spreads furthest.
 | [services/api/src/lib/roomPersistence.ts](../../../services/api/src/lib/roomPersistence.ts) | 18 | 1479 |
 | [services/api/src/routes/raceRooms.ts](../../../services/api/src/routes/raceRooms.ts) | 17 | 6134 |
 | [services/api/src/lib/projectionTuning.ts](../../../services/api/src/lib/projectionTuning.ts) | 9 | 51 |
+| [services/api/src/lib/billingEntitlement.ts](../../../services/api/src/lib/billingEntitlement.ts) | 8 | 261 |
 | [services/api/src/lib/chatPersistence.ts](../../../services/api/src/lib/chatPersistence.ts) | 8 | 419 |
 | [services/api/src/lib/pacingEstimate/microModel/simulate.ts](../../../services/api/src/lib/pacingEstimate/microModel/simulate.ts) | 8 | 322 |
-| [services/api/src/lib/billingEntitlement.ts](../../../services/api/src/lib/billingEntitlement.ts) | 7 | 261 |
 | [services/api/src/lib/courseHistory/format.ts](../../../services/api/src/lib/courseHistory/format.ts) | 6 | 193 |
 | [services/api/src/lib/pacingEstimate/microModel/courseMesh.ts](../../../services/api/src/lib/pacingEstimate/microModel/courseMesh.ts) | 6 | 129 |
 | [services/api/src/lib/pacingEstimate/microModel/runnerProfile.ts](../../../services/api/src/lib/pacingEstimate/microModel/runnerProfile.ts) | 6 | 239 |
 | [services/api/src/lib/raceProjection.ts](../../../services/api/src/lib/raceProjection.ts) | 6 | 933 |
 | [services/api/src/lib/activityHistoryStore.ts](../../../services/api/src/lib/activityHistoryStore.ts) | 5 | 277 |
-| [services/api/src/lib/billingStore.ts](../../../services/api/src/lib/billingStore.ts) | 5 | 386 |
+| [services/api/src/lib/billingStore.ts](../../../services/api/src/lib/billingStore.ts) | 5 | 403 |
 | [services/api/src/lib/bodyLimits.ts](../../../services/api/src/lib/bodyLimits.ts) | 5 | 81 |
 | [services/api/src/lib/chatPushDispatch.ts](../../../services/api/src/lib/chatPushDispatch.ts) | 5 | 150 |
 | [services/api/src/lib/courseHistory/store.ts](../../../services/api/src/lib/courseHistory/store.ts) | 5 | 136 |
@@ -169,6 +169,7 @@ Top-level Swift types per file in `packages/client-core/Sources` (shared by iOS 
 | [packages/client-core/Sources/CrewCueClientCore/Generated/ScheduleStop.swift](../../../packages/client-core/Sources/CrewCueClientCore/Generated/ScheduleStop.swift) | `ScheduleStop` |
 | [packages/client-core/Sources/CrewCueClientCore/Generated/ScheduleStopNotesRef.swift](../../../packages/client-core/Sources/CrewCueClientCore/Generated/ScheduleStopNotesRef.swift) | `ScheduleStopNotesRef` |
 | [packages/client-core/Sources/CrewCueClientCore/Generated/TeaserLockedCheckpoints.swift](../../../packages/client-core/Sources/CrewCueClientCore/Generated/TeaserLockedCheckpoints.swift) | `TeaserLockedCheckpoints` |
+| [packages/client-core/Sources/CrewCueClientCore/Generated/WebCheckoutAvailability.swift](../../../packages/client-core/Sources/CrewCueClientCore/Generated/WebCheckoutAvailability.swift) | `WebCheckoutAvailability` |
 | [packages/client-core/Sources/CrewCueClientCore/Idempotency.swift](../../../packages/client-core/Sources/CrewCueClientCore/Idempotency.swift) | `IdempotencyKey` |
 | [packages/client-core/Sources/CrewCueClientCore/InviteCopy.swift](../../../packages/client-core/Sources/CrewCueClientCore/InviteCopy.swift) | `InviteCopy`, `InviteShareDetails` |
 | [packages/client-core/Sources/CrewCueClientCore/InviteLink.swift](../../../packages/client-core/Sources/CrewCueClientCore/InviteLink.swift) | `InviteSource`, `InviteMatch`, `InviteLink` |
@@ -224,12 +225,12 @@ Top-level Swift types per file in `packages/client-core/Sources` (shared by iOS 
 
 ### client-core (Swift, shared)
 
-127 files under `packages/client-core/Sources/`.
+128 files under `packages/client-core/Sources/`.
 
 | Directory | Files | Lines |
 | --- | --- | --- |
 | `CrewCueClientCore` | 77 | 16940 |
-| `CrewCueClientCore/Generated` | 50 | 984 |
+| `CrewCueClientCore/Generated` | 51 | 997 |
 
 ### iOS app (SwiftUI)
 
@@ -263,7 +264,7 @@ Top-level Swift types per file in `packages/client-core/Sources` (shared by iOS 
 
 ### Android app (Compose)
 
-140 files under `apps/android/app/src/main/`.
+141 files under `apps/android/app/src/main/`.
 
 | Directory | Files | Lines |
 | --- | --- | --- |
@@ -273,7 +274,7 @@ Top-level Swift types per file in `packages/client-core/Sources` (shared by iOS 
 | `kotlin/com/crewcue/android/crash` | 2 | 108 |
 | `kotlin/com/crewcue/android/data` | 3 | 944 |
 | `kotlin/com/crewcue/android/di` | 1 | 123 |
-| `kotlin/com/crewcue/android/generated` | 50 | 517 |
+| `kotlin/com/crewcue/android/generated` | 51 | 524 |
 | `kotlin/com/crewcue/android/invite` | 1 | 123 |
 | `kotlin/com/crewcue/android/logging` | 1 | 10 |
 | `kotlin/com/crewcue/android/nav` | 2 | 147 |
