@@ -3,7 +3,7 @@
 
 Every Fastify route in `services/api/src/routes`, with the auth guard the generator found in the handler. Guards are detected by pattern, so `none detected` means *look*, not *open*: health checks and join previews are public on purpose.
 
-**101 routes** in 17 files. Guards: course-editor (via upsertStopPlan) 2, course-editor 5, identity + membership 53, identity 26, none detected 7, room-member 8.
+**102 routes** in 17 files. Guards: course-editor (via upsertStopPlan) 2, course-editor 5, identity + membership 54, identity 26, none detected 7, room-member 8.
 
 Guard key: `identity` checks `request.identity` (Auth0 JWT, set by `plugins/auth.ts`); `room-member` / `course-editor` call `requireRoomMember` / `requireCourseEditor`; `+ membership` / `+ owner` means the handler also checks the room's memberships or athlete inline; `shared-secret` compares a header against an env secret; `automation` uses the automation guard.
 
@@ -35,10 +35,11 @@ Guard key: `identity` checks `request.identity` (Auth0 JWT, set by `plugins/auth
 
 | Method | Path | Guard | Source |
 | --- | --- | --- | --- |
-| POST | `/billing/revenuecat` | none detected | [services/api/src/routes/billingRoutes.ts:111](../../../services/api/src/routes/billingRoutes.ts#L111) |
-| GET | `/race-rooms/:roomId/billing` | identity + membership | [services/api/src/routes/billingRoutes.ts:207](../../../services/api/src/routes/billingRoutes.ts#L207) |
-| POST | `/billing/admin/comp` | none detected | [services/api/src/routes/billingRoutes.ts:226](../../../services/api/src/routes/billingRoutes.ts#L226) |
-| POST | `/race-rooms/:roomId/billing/dev-purchase` | identity + membership | [services/api/src/routes/billingRoutes.ts:260](../../../services/api/src/routes/billingRoutes.ts#L260) |
+| POST | `/billing/revenuecat` | none detected | [services/api/src/routes/billingRoutes.ts:135](../../../services/api/src/routes/billingRoutes.ts#L135) |
+| POST | `/race-rooms/:roomId/billing/web-checkout` | identity + membership | [services/api/src/routes/billingRoutes.ts:355](../../../services/api/src/routes/billingRoutes.ts#L355) |
+| GET | `/race-rooms/:roomId/billing` | identity + membership | [services/api/src/routes/billingRoutes.ts:396](../../../services/api/src/routes/billingRoutes.ts#L396) |
+| POST | `/billing/admin/comp` | none detected | [services/api/src/routes/billingRoutes.ts:415](../../../services/api/src/routes/billingRoutes.ts#L415) |
+| POST | `/race-rooms/:roomId/billing/dev-purchase` | identity + membership | [services/api/src/routes/billingRoutes.ts:449](../../../services/api/src/routes/billingRoutes.ts#L449) |
 
 ## chatRoutes
 
