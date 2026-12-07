@@ -11,6 +11,7 @@ import { lineStringRouteOverlayForCheckpoints } from "../lib/testCourseRouteLaye
 import { getRoomPersistenceMode } from "../lib/roomPersistence.js";
 import { backlogFloorMs, setPingBeforeLockDelayForTests, setRaceRoomStatusForTests } from "./raceRooms.js";
 import { runInFreshProcess } from "../lib/testFreshProcess.js";
+import { setTrackAppendFailureForTests } from "../lib/athletePingTrack.js";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -197,6 +198,73 @@ test("a single ping with 0 m accuracy is accepted as accuracy unknown", async ()
   const body = response.json() as { decision: string; horizontalAccuracyMeters?: number };
   assert.equal(body.decision, "accepted");
   assert.equal(body.horizontalAccuracyMeters, undefined);
+  await app.close();
+});
+
+test("a backlog whose track save failed is kept, not dropped as stale, when the phone retries it", async () => {
+  // The phone keeps a batch that got a 5xx and sends it again. If the failed try already moved the
+  // room's last accepted sample, the retry reads every sample as stale and the phone drops them all.
+  const app = buildApp();
+  await app.ready();
+  const token = app.jwt.sign(buildClaims("owner-user"));
+  const roomId = await createPaidActiveRoom(app, token);
+
+  const points = backlog(30, 2 * HOUR_MS);
+  setTrackAppendFailureForTests(new Error("simulated track save failure"));
+  try {
+    const failed = await postBatch(app, roomId, token, { points, uploadIntervalSeconds: 180 });
+    assert.equal(failed.statusCode, 500, failed.body);
+  } finally {
+    setTrackAppendFailureForTests(undefined);
+  }
+
+  const retry = await postBatch(app, roomId, token, { points, uploadIntervalSeconds: 180 });
+  assert.equal(retry.statusCode, 200, retry.body);
+  const body = retry.json() as AthletePingBatchResponse;
+  assert.deepEqual(
+    body.results.filter((r) => r.decision !== "accepted").map((r) => `${r.recordedAt} ${r.decision} ${r.reason ?? ""}`),
+    []
+  );
+  assert.equal(body.acceptedCount, 30);
+
+  const track = (await readTrack(app, roomId, token)).json() as RaceRoomPingTrackResponse;
+  assert.deepEqual(
+    track.points.map((p) => p.recordedAt),
+    points.map((p) => p.recordedAt)
+  );
+  await app.close();
+});
+
+test("a single ping whose track save failed is accepted when the phone retries it", async () => {
+  const app = buildApp();
+  await app.ready();
+  const token = app.jwt.sign(buildClaims("owner-user"));
+  const roomId = await createPaidActiveRoom(app, token);
+
+  const ping = { latitude: 42.0, longitude: -70.0, recordedAt: new Date(Date.now() - 1000).toISOString() };
+  const send = () =>
+    app.inject({
+      method: "POST",
+      url: `/race-rooms/${roomId}/pings`,
+      payload: ping,
+      headers: { authorization: `Bearer ${token}` }
+    });
+  setTrackAppendFailureForTests(new Error("simulated track save failure"));
+  try {
+    const failed = await send();
+    assert.equal(failed.statusCode, 500, failed.body);
+  } finally {
+    setTrackAppendFailureForTests(undefined);
+  }
+
+  const retry = await send();
+  assert.equal(retry.statusCode, 201, retry.body);
+  assert.equal((retry.json() as { decision: string }).decision, "accepted");
+  const track = (await readTrack(app, roomId, token)).json() as RaceRoomPingTrackResponse;
+  assert.deepEqual(
+    track.points.map((p) => p.recordedAt),
+    [ping.recordedAt]
+  );
   await app.close();
 });
 
