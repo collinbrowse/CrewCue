@@ -1,5 +1,6 @@
 import fp from "fastify-plugin";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { clientIp } from "../lib/clientIp.js";
 
 interface Limit {
   max: number;
@@ -101,11 +102,12 @@ export const rateLimitPlugin = fp(async (app) => {
         if (w.resetAt <= now) windows.delete(key);
       }
     }
+    const ip = clientIp(request);
     const buckets: Array<{ key: string; max: number }> = [
-      { key: `${name}|${request.identity?.sub ?? request.ip}`, max: limit.max }
+      { key: `${name}|${request.identity?.sub ?? ip}`, max: limit.max }
     ];
     if (limit.perIpMax !== undefined) {
-      buckets.push({ key: `${name}|ip|${request.ip}`, max: limit.perIpMax });
+      buckets.push({ key: `${name}|ip|${ip}`, max: limit.perIpMax });
     }
     const count = options.count ?? true;
     for (const bucket of buckets) {

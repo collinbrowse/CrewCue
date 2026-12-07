@@ -144,6 +144,7 @@ import {
   largeBodyRoute
 } from "../lib/bodyLimits.js";
 import { joinCodeBudgetRetryAfterSeconds, recordJoinCodeFailure } from "../lib/joinCodeBudget.js";
+import { clientIp } from "../lib/clientIp.js";
 import {
   isRaceLocked,
   aidStationLockAt,
@@ -812,9 +813,6 @@ const JOIN_PREVIEW_RATE_WINDOW_MS = 60_000;
 const JOIN_PREVIEW_RATE_LIMIT = 20;
 const joinPreviewRateState = new Map<string, { count: number; windowStartedAtMs: number }>();
 
-function readRequestIp(request: { ip?: string }): string {
-  return typeof request.ip === "string" && request.ip.trim().length > 0 ? request.ip.trim() : "unknown";
-}
 
 /** False (after sending 429 with `retry-after`) when the caller's room code budget is spent. */
 async function joinCodeBudgetAllows(reply: FastifyReply, subject: string): Promise<boolean> {
@@ -3529,7 +3527,7 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
     if (!/^\d{6}$/.test(roomCode)) {
       return reply.code(404).send({ error: "Race room not found" });
     }
-    const ip = readRequestIp(request);
+    const ip = clientIp(request);
     if (isJoinPreviewRateLimited(ip)) {
       return reply.code(429).send({ error: "Too many requests" });
     }

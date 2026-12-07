@@ -139,3 +139,46 @@ test("enforceRateLimit: a check that does not count refuses only a spent budget,
   assert.equal((await call("user-b", false)).statusCode, 200);
   await app.close();
 });
+
+test("behind the platform edge, each caller's address named by CLIENT_IP_HEADER gets its own budget", async (t) => {
+  const saved = process.env.CLIENT_IP_HEADER;
+  process.env.CLIENT_IP_HEADER = "x-real-ip";
+  t.after(() => {
+    if (saved === undefined) delete process.env.CLIENT_IP_HEADER;
+    else process.env.CLIENT_IP_HEADER = saved;
+  });
+  const app = buildApp();
+  t.after(() => app.close());
+  await app.ready();
+  const edge = "100.64.0.2";
+  const send = (caller: string) =>
+    app.inject({
+      method: "POST",
+      url: "/billing/stripe",
+      remoteAddress: edge,
+      headers: { "content-type": "application/json", "x-real-ip": caller },
+      payload: "{}"
+    });
+  for (let i = 0; i < 300; i++) {
+    assert.notEqual((await send("203.0.113.9")).statusCode, 429);
+  }
+  assert.equal((await send("203.0.113.9")).statusCode, 429);
+  assert.notEqual((await send("198.51.100.7")).statusCode, 429);
+
+  const preview = (caller: string) =>
+    app.inject({ method: "GET", url: "/race-rooms/join-preview/123456", remoteAddress: edge, headers: { "x-real-ip": caller } });
+  for (let i = 0; i < 20; i++) await preview("203.0.113.10");
+  assert.equal((await preview("203.0.113.10")).statusCode, 429);
+  assert.notEqual((await preview("198.51.100.8")).statusCode, 429);
+});
+
+test("without CLIENT_IP_HEADER, or with a repeated or listed value, the socket address is the caller", async () => {
+  const { clientIp } = await import("../lib/clientIp.js");
+  const request = (headers: Record<string, string | string[]>) => ({ ip: "100.64.0.2", headers });
+  assert.equal(clientIp(request({ "x-real-ip": "203.0.113.9" }), {}), "100.64.0.2");
+  const env = { CLIENT_IP_HEADER: "X-Real-IP" };
+  assert.equal(clientIp(request({ "x-real-ip": "203.0.113.9" }), env), "203.0.113.9");
+  assert.equal(clientIp(request({ "x-real-ip": "203.0.113.9, 10.0.0.1" }), env), "100.64.0.2");
+  assert.equal(clientIp(request({ "x-real-ip": ["203.0.113.9", "10.0.0.1"] }), env), "100.64.0.2");
+  assert.equal(clientIp(request({}), env), "100.64.0.2");
+});
