@@ -307,6 +307,42 @@ test("unpaid sessions, other events, and events from the other Stripe mode are a
   await app.close();
 });
 
+test("with production keys (sk_live_ or a restricted rk_live_), a live web payment unlocks the race and a live refund locks it", async () => {
+  // docs/runbooks/launch-owner-setup.md: production takes `sk_live_…` or a live restricted key.
+  for (const [mode, secretKey] of [["secret", "sk_live_123"], ["restricted", "rk_live_123"]] as const) {
+    process.env.STRIPE_SECRET_KEY = secretKey;
+    const app = buildApp();
+    await app.ready();
+    const runner = `runner-live-${mode}`;
+    const room = await createRunnerRoom(app, runner);
+    assert.deepEqual((await billing(app, room.id, runner)).webCheckout, { available: true }, `${mode}: checkout offered`);
+
+    // A test-mode event never unlocks a production race.
+    const sandbox = sessionCompleted({ roomId: room.id, productId: "race_pass", paymentIntent: `pi_sandbox_${mode}`, userId: runner });
+    assert.deepEqual((await webhook(app, sandbox)).json(), { ok: true, ignored: true }, `${mode}: test-mode event ignored`);
+    assert.equal((await billing(app, room.id, runner)).entitlement.status, "unpaid");
+    assert.equal(await getBillingGrant(`stripe:pi_sandbox_${mode}`), undefined);
+
+    // The runner's real payment unlocks the race, recorded as a production purchase.
+    const paid = sessionCompleted({ roomId: room.id, productId: "race_pass", paymentIntent: `pi_live_${mode}`, userId: runner });
+    paid.livemode = true;
+    const applied = await webhook(app, paid);
+    assert.equal(applied.statusCode, 200);
+    assert.equal((applied.json() as { duplicate: boolean }).duplicate, false, `${mode}: live payment applied`);
+    assert.equal((await billing(app, room.id, runner)).entitlement.status, "paid", `${mode}: race unlocked`);
+    const grant = await getBillingGrant(`stripe:pi_live_${mode}`);
+    assert.equal(grant?.environment, "PRODUCTION");
+    assert.equal(grant?.status, "active");
+
+    // A full refund in live mode locks the race again.
+    const refund = stripeEvent("charge.refunded", { id: `ch_live_${mode}`, payment_intent: `pi_live_${mode}`, refunded: true }, { livemode: true });
+    assert.equal((await webhook(app, refund)).statusCode, 200);
+    assert.equal((await billing(app, room.id, runner)).entitlement.status, "unpaid", `${mode}: refund locks the race`);
+    assert.equal((await getBillingGrant(`stripe:pi_live_${mode}`))?.status, "revoked");
+    await app.close();
+  }
+});
+
 test("a full refund locks the race again; a partial refund keeps it", async () => {
   const app = buildApp();
   await app.ready();
