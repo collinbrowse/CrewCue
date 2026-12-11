@@ -235,7 +235,14 @@ public struct LiveProjection: Equatable, Sendable {
                 }
             }
         }
-        let finish = core.checkpointSplits.last
+        // The finish is the server's to name (`finishCheckpointId`, `finishCrossed`). On a course
+        // with no finish waypoint the finish is the route's end and the last split is an aid
+        // station: its arrival is not the finish ETA, and passing it is not the finish. A server
+        // from before those fields sent neither, and its finish was the last split.
+        let serverNamesFinish = core.finishCrossed != nil
+        let finish = serverNamesFinish
+            ? core.finishCheckpointId.flatMap { id in core.checkpointSplits.first { $0.checkpointId == id } }
+            : core.checkpointSplits.last
         // The finish row and the finish readout must agree. With the tuned projection off, the
         // server's `etaFinishPlanIso` is the older plan-anchored finish while the live remaining
         // ETAs come from a re-simulation, so prefer the finish checkpoint's live arrival.
@@ -254,7 +261,8 @@ public struct LiveProjection: Equatable, Sendable {
             arrivalWindows: windows,
             finishWindow: finishWindow,
             degraded: timeliness?.projectionConfidence == "degraded",
-            finishCrossed: core.checkpointSplits.count > 1 && finish?.crossedAtRecordedAt != nil
+            finishCrossed: core.finishCrossed
+                ?? (core.checkpointSplits.count > 1 && finish?.crossedAtRecordedAt != nil)
         )
     }
 }

@@ -14,9 +14,11 @@ public struct RaceRoomProjectionCore: Codable, Equatable, Sendable {
     public var weatherStub: ProjectionWeatherStub?
     public var remainingCheckpointEtas: [RemainingCheckpointEta]?
     public var etaFinishWindow: ArrivalWindowClock?
+    public var finishCheckpointId: String?
+    public var finishCrossed: Bool?
     public var locked: TeaserLockedCheckpoints?
 
-    public init(roomId: String, asOfPingId: String, asOfRecordedAt: String, progressMeters: Double, courseLengthMeters: Double, plannedPaceSecondsPerKm: Double, etaFinishPlanIso: String, checkpointSplits: [RaceCheckpointSplitRow], stoppageSummary: CheckpointStoppageSummary, weatherStub: ProjectionWeatherStub? = nil, remainingCheckpointEtas: [RemainingCheckpointEta]? = nil, etaFinishWindow: ArrivalWindowClock? = nil, locked: TeaserLockedCheckpoints? = nil) {
+    public init(roomId: String, asOfPingId: String, asOfRecordedAt: String, progressMeters: Double, courseLengthMeters: Double, plannedPaceSecondsPerKm: Double, etaFinishPlanIso: String, checkpointSplits: [RaceCheckpointSplitRow], stoppageSummary: CheckpointStoppageSummary, weatherStub: ProjectionWeatherStub? = nil, remainingCheckpointEtas: [RemainingCheckpointEta]? = nil, etaFinishWindow: ArrivalWindowClock? = nil, finishCheckpointId: String? = nil, finishCrossed: Bool? = nil, locked: TeaserLockedCheckpoints? = nil) {
         self.roomId = roomId
         self.asOfPingId = asOfPingId
         self.asOfRecordedAt = asOfRecordedAt
@@ -29,6 +31,8 @@ public struct RaceRoomProjectionCore: Codable, Equatable, Sendable {
         self.weatherStub = weatherStub
         self.remainingCheckpointEtas = remainingCheckpointEtas
         self.etaFinishWindow = etaFinishWindow
+        self.finishCheckpointId = finishCheckpointId
+        self.finishCrossed = finishCrossed
         self.locked = locked
     }
 }

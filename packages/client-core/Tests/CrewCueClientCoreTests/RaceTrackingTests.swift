@@ -406,6 +406,47 @@ private func core(
     #expect(TrackingSession.shouldAutoStop(finished))
 }
 
+@Test func passingTheLastAidOfACourseWithNoFinishWaypointIsNotTheFinish() throws {
+    // A course file with no finish waypoint: its last checkpoint is an aid station at 10 km of a
+    // 20 km route, and the finish is the route's end. The runner has just passed that aid.
+    var noFinishWaypoint = core(etas: [("aid", 5400)])
+    noFinishWaypoint.checkpointSplits.removeLast()
+    noFinishWaypoint.checkpointSplits[1].crossedAtRecordedAt = iso(5400)
+    noFinishWaypoint.remainingCheckpointEtas = []
+    noFinishWaypoint.progressMeters = 11_000
+    noFinishWaypoint.finishCrossed = false
+
+    let live = try #require(LiveProjection(core: noFinishWaypoint, timeliness: nil))
+    #expect(live.finishCrossed == false, "the last aid station is not the finish")
+    #expect(TrackingSession.shouldAutoStop(live) == false, "the runner's phone keeps tracking to the finish")
+    #expect(live.finishEtaAt == base.addingTimeInterval(11_000), "the finish ETA is the server's, not the aid's arrival")
+
+    // Ahead of that aid, its live arrival is not the finish ETA either.
+    var ahead = core(etas: [("aid", 5400)])
+    ahead.checkpointSplits.removeLast()
+    ahead.finishCrossed = false
+    let beforeAid = try #require(LiveProjection(core: ahead, timeliness: nil))
+    #expect(beforeAid.finishEtaAt == base.addingTimeInterval(11_000))
+
+    // At the route's end the server says the runner finished.
+    noFinishWaypoint.finishCrossed = true
+    let finished = try #require(LiveProjection(core: noFinishWaypoint, timeliness: nil))
+    #expect(TrackingSession.shouldAutoStop(finished))
+}
+
+@Test func theFinishRowIsTheOneTheServerNames() throws {
+    var named = core(etas: [("aid", 5400), ("finish", 10_000)])
+    named.finishCheckpointId = "finish"
+    named.finishCrossed = false
+    let live = try #require(LiveProjection(core: named, timeliness: nil))
+    #expect(live.finishEtaAt == base.addingTimeInterval(10_000))
+    #expect(live.finishCrossed == false)
+
+    named.checkpointSplits[2].crossedAtRecordedAt = iso(11_000)
+    named.finishCrossed = true
+    #expect(try #require(LiveProjection(core: named, timeliness: nil)).finishCrossed)
+}
+
 @Test func timelineRowsShowLiveArrivalsAheadAndNoWindowUntilTheServerSendsOne() throws {
     let live = try #require(LiveProjection(core: core(etas: [("aid", 5400), ("finish", 11_000)]), timeliness: nil))
     let checkpoints: [AidStationCheckpoint] = [

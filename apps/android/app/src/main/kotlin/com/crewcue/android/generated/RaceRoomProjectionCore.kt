@@ -13,5 +13,7 @@ data class RaceRoomProjectionCore(
     val weatherStub: ProjectionWeatherStub? = null,
     val remainingCheckpointEtas: List<RemainingCheckpointEta>? = null,
     val etaFinishWindow: ArrivalWindowClock? = null,
+    val finishCheckpointId: String? = null,
+    val finishCrossed: Boolean? = null,
     val locked: TeaserLockedCheckpoints? = null
 )

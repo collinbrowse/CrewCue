@@ -903,6 +903,14 @@ export function recomputeRaceProjection(params: {
     remainingPlannedStopSeconds: remainingPlannedStopSecondsAhead
   };
 
+  // The finish by the one finish rule: the finish checkpoint's crossing, or, on a course whose
+  // checkpoints stop short of the route's end (no finish waypoint), the runner at the route's end.
+  // The last checkpoint of such a course is an aid station, so clients never read it as the finish.
+  const finishRow = finishIndex >= 0 ? checkpointSplits[finishIndex] : undefined;
+  const finishCrossed = finishRow
+    ? finishRow.crossedAtRecordedAt !== null
+    : course.checkpoints.length >= 2 && isAtCourseEnd(progressMeters, courseLengthMeters);
+
   const projection: RaceRoomProjectionCore = {
     roomId,
     asOfPingId: ping.pingId,
@@ -915,7 +923,9 @@ export function recomputeRaceProjection(params: {
     stoppageSummary,
     weatherStub: buildProjectionWeatherStub({ progressMeters, courseLengthMeters }),
     ...(remainingCheckpointEtas ? { remainingCheckpointEtas } : {}),
-    ...(etaFinishWindow ? { etaFinishWindow } : {})
+    ...(etaFinishWindow ? { etaFinishWindow } : {}),
+    ...(finishRow ? { finishCheckpointId: finishRow.checkpointId } : {}),
+    finishCrossed
   };
 
   return {
