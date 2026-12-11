@@ -14,6 +14,7 @@ import {
   nextVisitIndex,
   type FinishCandidate,
   polylineCourseLengthAndProgress,
+  type ProjectionPing,
   recomputeRaceProjection,
   routeEndFinishRowId
 } from "./raceProjection.js";
@@ -755,6 +756,69 @@ function shortCheckpointsCourse(lastStopSeconds: number, withCurve: boolean) {
   };
   return { course, routeMetricPoints, length };
 }
+
+test("past the last aid of a course with no finish waypoint the runner has not finished; at the route's end they have", () => {
+  const { course, routeMetricPoints } = shortCheckpointsCourse(60, false);
+  const project = (
+    ping: ProjectionPing,
+    previousPing: ProjectionPing | null,
+    previous: ReturnType<typeof recomputeRaceProjection>["state"] | null
+  ) =>
+    recomputeRaceProjection({
+      roomId: "room-1",
+      activatedAt: START_AT,
+      course,
+      plannedPaceSecondsPerKm: 600,
+      ping,
+      previousPing,
+      previous,
+      routeMetricPoints
+    });
+  const startPing = { pingId: "p0", latitude: 10.0, longitude: 20.0, recordedAt: START_AT };
+  const pastLastAid = { pingId: "p1", latitude: 10.025, longitude: 20.0, recordedAt: at(1500) };
+  const atRouteEnd = { pingId: "p2", latitude: 10.04, longitude: 20.0, recordedAt: at(2700) };
+  const first = project(startPing, null, null);
+  const pastAid = project(pastLastAid, startPing, first.state);
+  const finished = project(atRouteEnd, pastLastAid, pastAid.state);
+
+  const lastSplit = pastAid.projection.checkpointSplits[pastAid.projection.checkpointSplits.length - 1]!;
+  assert.ok(lastSplit.crossedAtRecordedAt, "the last aid station is crossed");
+  assert.equal(pastAid.projection.finishCrossed, false, "passing the last aid is not the finish");
+  assert.equal(pastAid.projection.finishCheckpointId, undefined, "no checkpoint is the finish");
+  assert.equal(first.projection.finishCrossed, false, "not finished at the start");
+  assert.equal(finished.projection.finishCrossed, true, "the route's end is the finish");
+});
+
+test("with a finish checkpoint, the projection names it and is finished once it is crossed", () => {
+  const base: RaceCourse = {
+    checkpoints: [
+      { id: "start", latitude: 10.0, longitude: 20.0 },
+      { id: "aid", latitude: 10.01, longitude: 20.0 },
+      { id: "end", latitude: 10.02, longitude: 20.0 }
+    ]
+  };
+  const { course, routeMetricPoints } = withProjectedCheckpoints(base);
+  const project = (ping: ProjectionPing, previousPing: ProjectionPing | null, previous: ReturnType<typeof recomputeRaceProjection>["state"] | null) =>
+    recomputeRaceProjection({
+      roomId: "room-1",
+      activatedAt: START_AT,
+      course,
+      plannedPaceSecondsPerKm: 600,
+      ping,
+      previousPing,
+      previous,
+      routeMetricPoints
+    });
+  const startPing = { pingId: "p0", latitude: 10.0, longitude: 20.0, recordedAt: START_AT };
+  const pastAid = { pingId: "p1", latitude: 10.015, longitude: 20.0, recordedAt: at(900) };
+  const atEnd = { pingId: "p2", latitude: 10.02, longitude: 20.0, recordedAt: at(1300) };
+  const first = project(startPing, null, null);
+  const midway = project(pastAid, startPing, first.state);
+  const finished = project(atEnd, pastAid, midway.state);
+  assert.equal(midway.projection.finishCheckpointId, "end");
+  assert.equal(midway.projection.finishCrossed, false);
+  assert.equal(finished.projection.finishCrossed, true);
+});
 
 test("checkpoints that stop short of the route's end: every planned stop counts toward the finish, the last one's too", () => {
   for (const withCurve of [false, true]) {

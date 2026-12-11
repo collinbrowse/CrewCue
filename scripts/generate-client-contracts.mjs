@@ -135,6 +135,8 @@ function renderType(type) {
     );
     if (parts.length === 1) return renderType(parts[0]);
     if (parts.every((part) => isStringish(part))) return { swift: "String", kotlin: "String", deps: [] };
+    // An optional `boolean` is the union `true | false | undefined`.
+    if (parts.every((part) => isBoolish(part))) return { swift: "Bool", kotlin: "Boolean", deps: [] };
     return undefined;
   }
   if (checker.isArrayType(type)) {
