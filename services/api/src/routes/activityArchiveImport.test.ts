@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deflateRawSync, gzipSync } from "node:zlib";
+import { gzipSync } from "node:zlib";
 import { buildApp } from "../app.js";
 import {
   countActivityHistoryRows,
@@ -12,6 +12,7 @@ import {
 } from "../lib/activityHistoryStore.js";
 import { getRoomPersistenceMode } from "../lib/roomPersistence.js";
 import { load50kCourseWithAids } from "../lib/testCourseRouteLayer.js";
+import { testZip } from "../lib/testZip.js";
 import { runInFreshProcess } from "../lib/testFreshProcess.js";
 import { readZipEntries, ZipArchiveError } from "../lib/zipArchive.js";
 import { resetUploadJobsForTests, setUploadJobWorkGateForTests, settleUploadJobsForTests } from "../lib/uploadJobs.js";
@@ -27,43 +28,6 @@ function findPacingFixturesDir(): string {
 }
 const pacingDir = findPacingFixturesDir();
 const fixture = (name: string) => new Uint8Array(readFileSync(resolve(pacingDir, name)));
-
-/** Minimal zip writer for tests: deflated entries (stored when `store`). CRCs are left 0; the reader doesn't check them. */
-function zip(entries: Array<{ name: string; bytes: Uint8Array; store?: boolean; encrypted?: boolean }>): Uint8Array {
-  const locals: Buffer[] = [];
-  const centrals: Buffer[] = [];
-  let offset = 0;
-  for (const entry of entries) {
-    const name = Buffer.from(entry.name);
-    const data = entry.store ? Buffer.from(entry.bytes) : deflateRawSync(entry.bytes);
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(entry.encrypted ? 1 : 0, 6);
-    local.writeUInt16LE(entry.store ? 0 : 8, 8);
-    local.writeUInt32LE(data.length, 18);
-    local.writeUInt32LE(entry.bytes.length, 22);
-    local.writeUInt16LE(name.length, 26);
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(entry.encrypted ? 1 : 0, 8);
-    central.writeUInt16LE(entry.store ? 0 : 8, 10);
-    central.writeUInt32LE(data.length, 20);
-    central.writeUInt32LE(entry.bytes.length, 24);
-    central.writeUInt16LE(name.length, 28);
-    central.writeUInt32LE(offset, 42);
-    locals.push(local, name, data);
-    centrals.push(central, name);
-    offset += 30 + name.length + data.length;
-  }
-  const directory = Buffer.concat(centrals);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(directory.length, 12);
-  eocd.writeUInt32LE(offset, 16);
-  return new Uint8Array(Buffer.concat([...locals, directory, eocd]));
-}
 
 async function withApp(run: (app: ReturnType<typeof buildApp>, token: string) => Promise<void>): Promise<void> {
   await resetActivityHistoryStoreForTests();
@@ -89,7 +53,7 @@ function post(app: ReturnType<typeof buildApp>, token: string | null, url: strin
 }
 
 const mixedZip = () =>
-  zip([
+  testZip([
     { name: "runs/hill.fit", bytes: fixture("activity-short-road.fit") },
     { name: "runs/road.gpx", bytes: fixture("activity-short-road.gpx"), store: true },
     { name: "README.txt", bytes: new TextEncoder().encode("hi") },
@@ -163,12 +127,12 @@ test("archive and preview refuse bad uploads and strangers", async () => {
 test("zip reader refuses password-protected archives and caps entries", () => {
   const bytes = new TextEncoder().encode("x");
   assert.throws(
-    () => readZipEntries(zip([{ name: "a.fit", bytes, encrypted: true }]), { maxEntries: 5, maxEntryBytes: 100, maxTotalBytes: 100 }),
+    () => readZipEntries(testZip([{ name: "a.fit", bytes, encrypted: true }]), { maxEntries: 5, maxEntryBytes: 100, maxTotalBytes: 100 }),
     (err: unknown) => err instanceof ZipArchiveError && /password/.test(err.message)
   );
   assert.throws(
     () =>
-      readZipEntries(zip([1, 2, 3].map((n) => ({ name: `${n}.fit`, bytes }))), {
+      readZipEntries(testZip([1, 2, 3].map((n) => ({ name: `${n}.fit`, bytes }))), {
         maxEntries: 2,
         maxEntryBytes: 100,
         maxTotalBytes: 100
@@ -179,7 +143,7 @@ test("zip reader refuses password-protected archives and caps entries", () => {
 
 test("rides in a .zip are listed as not runs and never imported", async () => {
   await withApp(async (app, token) => {
-    const upload = zip([
+    const upload = testZip([
       { name: "run.fit", bytes: fixture("activity-short-road.fit") },
       { name: "ride.fit", bytes: fixture("activity-ride.fit") }
     ]);
@@ -232,7 +196,7 @@ test("raw upload previews and imports a .zip, keeping a year before the newest r
     const old = new TextDecoder()
       .decode(fixture("activity-short-road.gpx"))
       .replace(/2026-05-10/g, "2024-05-10");
-    const upload = zip([
+    const upload = testZip([
       { name: "a/short.fit", bytes: fixture("activity-short-road.fit") },
       { name: "a/hill.fit", bytes: fixture("activity-hill-run.fit") },
       { name: "a/old.gpx", bytes: new TextEncoder().encode(old) },
@@ -260,7 +224,7 @@ test("raw upload previews and imports a .zip, keeping a year before the newest r
 test("raw upload takes more than the JSON limit and refuses bad requests", async () => {
   await withApp(async (app, token) => {
     // 25 MB of stored padding beside one run: over the 20 MB JSON limit, inside the raw one.
-    const big = zip([
+    const big = testZip([
       { name: "run.fit", bytes: fixture("activity-short-road.fit") },
       { name: "padding.bin", bytes: new Uint8Array(25 * 1024 * 1024), store: true }
     ]);
@@ -279,7 +243,7 @@ test("upload jobs: corrupt zips fail in the job and jobs are private", async () 
     assert.equal(failed.statusCode, 400);
     assert.equal(failed.json().code, "file_corrupt");
 
-    const upload = zip([{ name: "run.fit", bytes: fixture("activity-short-road.fit") }]);
+    const upload = testZip([{ name: "run.fit", bytes: fixture("activity-short-road.fit") }]);
     const second = (await startRaw(app, token, "preview", "b.zip", upload)).json().jobId as string;
     await settleUploadJobsForTests();
     assert.equal((await pollJob(app, token, second)).statusCode, 200);
@@ -297,7 +261,7 @@ test(
   { skip: getRoomPersistenceMode() !== "postgres" && "needs Postgres (test:pg)", timeout: 120_000 },
   async () => {
     const athlete = "athlete-archive-restart";
-    const upload = zip([
+    const upload = testZip([
       { name: "export/short.fit", bytes: fixture("activity-short-road.fit") },
       { name: "export/hill.fit", bytes: fixture("activity-hill-run.fit") },
       { name: "export/ride.fit", bytes: fixture("activity-ride.fit") }
@@ -424,7 +388,7 @@ test("a Strava export's gzipped FIT and TCX import with their own source, and GP
       .replace(/2026-05-10/g, "2026-05-12")
       .replace(/<Id>/, "<Notes>Tempo Tuesday</Notes>\n      <Id>");
     const gpx = new TextDecoder().decode(fixture("activity-short-road.gpx")).replace(/2026-05-10/g, "2026-05-14");
-    const upload = zip([
+    const upload = testZip([
       { name: "export_1/activities/101.fit.gz", bytes: new Uint8Array(gzipSync(hill)) },
       { name: "export_1/activities/102.tcx.gz", bytes: new Uint8Array(gzipSync(new TextEncoder().encode(tcx))) },
       { name: "export_1/activities/103.gpx", bytes: new TextEncoder().encode(gpx) },
@@ -460,7 +424,7 @@ test("a single gzipped activity imports; a corrupt gzip in a .zip is unreadable"
     assert.equal(single.statusCode, 201);
     assert.equal(single.json().source, "fit_upload");
     const broken = new Uint8Array([0x1f, 0x8b, 0x08, 0, 1, 2, 3, 4, 5]);
-    const res = await post(app, token, "/activity-history/preview", "export.zip", zip([
+    const res = await post(app, token, "/activity-history/preview", "export.zip", testZip([
       { name: "a/run.gpx", bytes: fixture("activity-short-road.gpx") },
       { name: "a/bad.fit.gz", bytes: broken }
     ]));
@@ -477,7 +441,7 @@ test("deleting the account while a bulk import still runs leaves none of its run
       release = resolve;
     });
     setUploadJobWorkGateForTests(() => held);
-    const upload = zip([
+    const upload = testZip([
       { name: "a/short.fit", bytes: fixture("activity-short-road.fit") },
       { name: "a/hill.fit", bytes: fixture("activity-hill-run.fit") }
     ]);
