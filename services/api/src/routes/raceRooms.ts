@@ -4150,13 +4150,17 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
     }
 
     let updatedRoom: RaceRoom | undefined;
+    let routeLineChanged = true;
+    let previousAnchorIso: string | undefined;
     try {
       // Re-read under the lock. `room` was loaded before body parsing; saving it
       // whole drops a join that committed while this request was in flight.
       updatedRoom = await commitRaceRoomUpdate(roomId, (latest) => {
         const next = applyRaceMapWorkspacePut(latest, parsed.data);
+        routeLineChanged = routeLineSignature(next) !== routeLineSignature(latest);
+        previousAnchorIso = resolveRaceAnchorIso(latest);
         // A used race keeps its route line; layer, label and checkpoint edits go through.
-        if (isRaceLocked(latest, Date.now()) && routeLineSignature(next) !== routeLineSignature(latest)) {
+        if (isRaceLocked(latest, Date.now()) && routeLineChanged) {
           throw new RaceLockedError();
         }
         return next;
@@ -4186,7 +4190,23 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
     // failed save cannot destroy task boards while the prior workspace remains.
 
     await discardTaskBoardState(roomId);
-    await discardWs2Runtime(roomId);
+    if (routeLineChanged) {
+      await discardWs2Runtime(roomId);
+    } else {
+      // The same route line (an aid-station or layer edit, the only edit a locked race allows):
+      // the runner's pings, track and progress still hold. Recompute over the new checkpoints, as
+      // `PUT /course` does, under the runtime lock so a ping cannot fold in between.
+      await withRoomRuntimeLock(roomId, async () => {
+        await loadWs2RuntimeIfNeeded(roomId);
+        const latest = (await getRaceRoom(roomId)) ?? updatedRoom!;
+        await recomputeProjectionForRoomChange(
+          roomId,
+          latest,
+          (err) => request.log.warn({ err, roomId }, "projection_recompute_after_map_workspace_failed"),
+          previousAnchorIso
+        );
+      });
+    }
     const { discardWs4RoomState } = await import("./ws4AdaptivePlanRoutes.js");
     await discardWs4RoomState(roomId);
     const { discardWs5RoomState } = await import("./ws5SyncRoutes.js");

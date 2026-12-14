@@ -522,3 +522,42 @@ test(
     assert.ok(!layers.some((layer) => layer.id === "other-race"), "the refused route never saved");
   }
 );
+
+test("a map-workspace edit that keeps the route line on a locked race keeps the runner's position and progress", async () => {
+  await withApp(async (app) => {
+    const runner = "lock-workspace-edit-runner";
+    const now = wholeSecond(Date.now());
+    const start = iso(now - 80 * MINUTE);
+    const roomId = await raceOn50k(app, runner, start);
+    const pastAid = await ping(app, roomId, runner, now, AID_1_METERS + 150);
+    assert.equal(pastAid.statusCode, 201, pastAid.body);
+    assert.ok((await readRoom(app, roomId, runner)).raceLockedAt, "locked at the first aid station");
+
+    const latest = async () => {
+      const response = await app.inject({
+        method: "GET",
+        url: `/race-rooms/${roomId}/pings/latest`,
+        headers: auth(app, runner)
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      return (response.json() as { ping?: { pingId: string; progressMeters?: number } }).ping;
+    };
+    const before = await latest();
+    assert.equal(before?.pingId, (pastAid.json() as { pingId: string }).pingId);
+    assert.ok((before?.progressMeters ?? 0) > AID_1_METERS, JSON.stringify(before));
+
+    // Mid-race, the crew chief renames an aid station on the map: the route line is unchanged.
+    const workspace = await readWorkspace(app, roomId, runner);
+    const relabeled = {
+      ...workspace,
+      checkpoints: workspace.checkpoints.map((checkpoint, index) =>
+        index === 1 ? { ...checkpoint, title: "Aid 1 (renamed)" } : checkpoint
+      )
+    };
+    const edit = await putWorkspace(app, roomId, runner, relabeled);
+    assert.equal(edit.statusCode, 200, edit.body);
+
+    const after = await latest();
+    assert.deepEqual(after, before, "every crew phone still shows the runner past Aid 1");
+  });
+});
