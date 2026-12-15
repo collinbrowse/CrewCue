@@ -930,6 +930,13 @@ export function setMembershipWriteDelayForTests(delay: (() => Promise<void>) | u
   membershipWriteDelayForTests = delay;
 }
 
+let inviteReadmitClearDelayForTests: (() => Promise<void>) | undefined;
+
+/** Test-only one-shot pause after an invite accept readmits a removed member and before it clears their removal. */
+export function setInviteReadmitClearDelayForTests(delay: (() => Promise<void>) | undefined): void {
+  inviteReadmitClearDelayForTests = delay;
+}
+
 /** Test-only signal when a caller has to wait for another runtime write on the same room. */
 export function setRoomRuntimeLockWaitForTests(listener: ((roomId: string) => void) | undefined): void {
   roomRuntimeLockWaitForTests = listener;
@@ -4429,6 +4436,11 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
 
       await saveRaceRoom(updatedRoom);
       if (removedAt !== undefined) {
+        const clearDelay = inviteReadmitClearDelayForTests;
+        if (clearDelay) {
+          inviteReadmitClearDelayForTests = undefined;
+          await clearDelay();
+        }
         await clearRoomRemoval(room.id, userId);
       }
       await saveRaceRoomInvite({
