@@ -930,6 +930,13 @@ export function setMembershipWriteDelayForTests(delay: (() => Promise<void>) | u
   membershipWriteDelayForTests = delay;
 }
 
+let inviteReadmitClearDelayForTests: (() => Promise<void>) | undefined;
+
+/** Test-only one-shot pause after an invite accept readmits a removed member and before it clears their removal. */
+export function setInviteReadmitClearDelayForTests(delay: (() => Promise<void>) | undefined): void {
+  inviteReadmitClearDelayForTests = delay;
+}
+
 /** Test-only signal when a caller has to wait for another runtime write on the same room. */
 export function setRoomRuntimeLockWaitForTests(listener: ((roomId: string) => void) | undefined): void {
   roomRuntimeLockWaitForTests = listener;
@@ -4429,6 +4436,11 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
 
       await saveRaceRoom(updatedRoom);
       if (removedAt !== undefined) {
+        const clearDelay = inviteReadmitClearDelayForTests;
+        if (clearDelay) {
+          inviteReadmitClearDelayForTests = undefined;
+          await clearDelay();
+        }
         await clearRoomRemoval(room.id, userId);
       }
       await saveRaceRoomInvite({
@@ -4653,12 +4665,9 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(404).send({ error: "Member not found" });
     }
 
-    // Recorded before the membership goes, so a failed write never leaves them out but able to rejoin.
-    await recordRoomRemoval(room.id, memberUserId, new Date().toISOString());
-
     let memberMissing = false;
     let ownerRemovalBlocked = false;
-    const updatedRoom = await commitRaceRoomUpdate(roomId, (latest) => {
+    const updatedRoom = await commitRaceRoomUpdateAsync(roomId, async (latest) => {
       if (!latest.memberships.some((member) => member.userId === memberUserId)) {
         memberMissing = true;
         return latest;
@@ -4667,6 +4676,10 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
         ownerRemovalBlocked = true;
         return latest;
       }
+      // Recorded before the membership goes, so a failed write never leaves them out but able to
+      // rejoin. Under the room lock, so an invite accept that is readmitting them clears its own
+      // removal first and can never clear this one.
+      await recordRoomRemoval(latest.id, memberUserId, new Date().toISOString());
       return {
         ...latest,
         memberships: latest.memberships.filter((member) => member.userId !== memberUserId)
