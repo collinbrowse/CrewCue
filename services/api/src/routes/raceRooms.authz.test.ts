@@ -5,6 +5,7 @@ import { buildApp } from "../app.js";
 import { getRoomPersistenceMode } from "../lib/roomPersistence.js";
 import { runInFreshProcess } from "../lib/testFreshProcess.js";
 import { lineStringRouteOverlayForCheckpoints } from "../lib/testCourseRouteLayer.js";
+import { setInviteReadmitClearDelayForTests, setRoomRuntimeLockWaitForTests } from "./raceRooms.js";
 
 function buildClaims(sub: string) {
   return {
@@ -805,6 +806,55 @@ test("only a newer invite from the owner brings a removed member back", async ()
   await removeMember(f, "crew-user");
   assert.equal(await joinByCode(f, "crew-user"), 404);
   await f.app.close();
+});
+
+test("removing a member while their invite readmits them keeps them out of the room code", async () => {
+  const f = await removalFixture();
+  let releaseAccept!: () => void;
+  const acceptGate = new Promise<void>((resolve) => {
+    releaseAccept = resolve;
+  });
+  let acceptPaused!: () => void;
+  const acceptInside = new Promise<void>((resolve) => {
+    acceptPaused = resolve;
+  });
+  let removalQueued!: () => void;
+  const removalWaiting = new Promise<void>((resolve) => {
+    removalQueued = resolve;
+  });
+  try {
+    assert.equal(await joinByCode(f, "crew-user"), 200);
+    await removeMember(f, "crew-user");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const fresh = await issueInvite(f, "athlete-user", "crew_member");
+
+    // The accept has added them back and holds the room lock, but has not yet cleared their removal.
+    setInviteReadmitClearDelayForTests(async () => {
+      acceptPaused();
+      await acceptGate;
+    });
+    const accepting = acceptInvite(f, "crew-user", fresh.token);
+    await acceptInside;
+
+    // The owner sees them back and removes them again; the removal queues behind the accept.
+    setRoomRuntimeLockWaitForTests((waitingRoomId) => {
+      if (waitingRoomId === f.roomId) removalQueued();
+    });
+    const removing = removeMember(f, "crew-user");
+    await removalWaiting;
+
+    releaseAccept();
+    assert.equal(await accepting, 200);
+    await removing;
+
+    assert.equal(await canReadRoom(f, "crew-user"), false);
+    assert.equal(await joinByCode(f, "crew-user"), 404, "the second removal must still block the room code");
+  } finally {
+    setInviteReadmitClearDelayForTests(undefined);
+    setRoomRuntimeLockWaitForTests(undefined);
+    releaseAccept();
+    await f.app.close();
+  }
 });
 
 test(
