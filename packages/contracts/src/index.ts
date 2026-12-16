@@ -284,6 +284,19 @@ export interface RaceRoomProjectionCore {
   /** 10th–90th percentile finish. Absent where the window isn't calibrated. */
   etaFinishWindow?: ArrivalWindowClock;
   /**
+   * The finish checkpoint's id, by the server's one finish rule. Absent when the finish is the
+   * route's end (a course file with no finish waypoint, whose last checkpoint is an aid station)
+   * or the course has no finish to read. Clients read the finish row by this id, never as the
+   * last split.
+   */
+  finishCheckpointId?: string;
+  /**
+   * The runner has reached the finish: the finish checkpoint's split is crossed, or, with no
+   * finish checkpoint, their progress is at the route's end. Passing the last aid station of a
+   * course with no finish waypoint is not the finish.
+   */
+  finishCrossed?: boolean;
+  /**
    * Set only on a teaser read (an unpaid race, read by its runner). `checkpointSplits` and
    * `remainingCheckpointEtas` are then empty: the finish ETA alone shows. Never stored; absent
    * once paid.
