@@ -5070,6 +5070,17 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const pingId = randomUUID();
+    // Store the sample before the room moves past it: a retry after a failed save must not be stale.
+    await appendTrackPoints(roomId, [
+      {
+        recordedAtMs,
+        latitude: body.latitude,
+        longitude: body.longitude,
+        ...(body.horizontalAccuracyMeters !== undefined ? { accuracyMeters: body.horizontalAccuracyMeters } : {}),
+        receivedAtMs,
+        pingId
+      }
+    ]);
     const previousAccepted = pingState.lastAccepted;
     pingState.lastAccepted = {
       pingId,
@@ -5097,17 +5108,6 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
       { ping_decision: { roomId, actor: actorUserId, decision: "accepted", pingId } },
       "ping_decision"
     );
-
-    await appendTrackPoints(roomId, [
-      {
-        recordedAtMs,
-        latitude: body.latitude,
-        longitude: body.longitude,
-        ...(body.horizontalAccuracyMeters !== undefined ? { accuracyMeters: body.horizontalAccuracyMeters } : {}),
-        receivedAtMs,
-        pingId
-      }
-    ]);
 
     const projection = await recomputeProjectionForSamples(
       latestRoom,
@@ -5287,6 +5287,12 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
         decide("accepted", undefined, pingId);
       }
 
+      // Store the samples before the room moves past them. If the save throws, the phone retries
+      // the batch, and a retry judged against an advanced last sample would drop it all as stale.
+      await appendTrackPoints(
+        roomId,
+        accepted.map((sample) => ({ ...sample, receivedAtMs }))
+      );
       pingState.lastAccepted = last;
       // As in the single ping: not adopted while the room's latest ping is pre-start.
       if (body.uploadIntervalSeconds !== undefined && !(last && isPreStartPing(latestRoom, last.recordedAtMs))) {
@@ -5309,10 +5315,6 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
         pingState.history.splice(0, pingState.history.length - PING_HISTORY_CAP);
       }
 
-      await appendTrackPoints(
-        roomId,
-        accepted.map((sample) => ({ ...sample, receivedAtMs }))
-      );
       const projection = await recomputeProjectionForSamples(
         latestRoom,
         accepted,
