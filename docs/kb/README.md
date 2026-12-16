@@ -1,6 +1,6 @@
 # CrewCue knowledge base
 
-Last reconciled: 2026-12-06 at `715546d`.
+Last reconciled: 2026-12-16 at `3ad3d6e`.
 
 A map of the system that keeps itself current: what the parts are, how data moves between them, and what can go wrong.
 
