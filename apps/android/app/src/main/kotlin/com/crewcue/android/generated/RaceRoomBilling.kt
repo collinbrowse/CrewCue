@@ -5,5 +5,6 @@ data class RaceRoomBilling(
     val entitlement: RaceRoomEntitlement,
     val crewCount: Double,
     val crewLimit: Double? = null,
-    val offers: List<String>
+    val offers: List<String>,
+    val webCheckout: WebCheckoutAvailability? = null
 )

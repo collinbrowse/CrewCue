@@ -803,6 +803,98 @@ test(
   }
 );
 
+test(
+  "chat messages: after an API restart crew phones registered before it still get the runner's race chat push, a debug iPhone still on the APNs sandbox, and a signed-out phone stays quiet",
+  { skip: getRoomPersistenceMode() !== "postgres" && "needs Postgres (test:pg)", timeout: 60_000 },
+  async () => {
+    const run = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const ownerSub = `owner-push-rs-${run}`;
+    let roomId = "";
+    let ownerToken = "";
+    const adaPhone = { deviceId: `ada-iphone-${run}`, token: fakeApnsToken(`ada-apns-${run}`) };
+    const boPhone = { deviceId: `bo-pixel-${run}`, token: `fcm-bo-${run}` };
+    const cyPhone = { deviceId: `cy-iphone-${run}`, token: fakeApnsToken(`cy-apns-${run}`) };
+    await withApp(async (app) => {
+      const captured = capturePush();
+      ownerToken = app.jwt.sign(claims(ownerSub));
+      const ada = app.jwt.sign(claims(`ada-push-rs-${run}`));
+      const bo = app.jwt.sign(claims(`bo-push-rs-${run}`));
+      const cy = app.jwt.sign(claims(`cy-push-rs-${run}`));
+      roomId = await createRoom(app, ownerToken, ownerSub);
+      await addMember(app, roomId, ownerToken, ada, "Ada");
+      await addMember(app, roomId, ownerToken, bo, "Bo");
+      await addMember(app, roomId, ownerToken, cy, "Cy");
+      // The path the phone's outbox replays: Ada runs a debug build, so APNs must use the sandbox.
+      const register = async (token: string, payload: Record<string, unknown>) => {
+        const res = await app.inject({ method: "POST", url: "/chat/push/tokens", payload, headers: { authorization: `Bearer ${token}` } });
+        assert.equal(res.statusCode, 201);
+      };
+      await register(ada, { ...adaPhone, platform: "ios", apnsEnvironment: "development" });
+      await register(bo, { ...boPhone, platform: "android" });
+      await register(cy, { ...cyPhone, platform: "ios", apnsEnvironment: "production" });
+      // Cy signs out before the restart.
+      const signOut = await app.inject({
+        method: "DELETE",
+        url: `/chat/devices/${encodeURIComponent(cyPhone.deviceId)}`,
+        headers: { authorization: `Bearer ${cy}` }
+      });
+      assert.equal(signOut.statusCode, 204);
+
+      assert.equal((await send(app, ownerToken, roomId, { clientMessageId: "pre", text: "starting now" })).statusCode, 201);
+      await _settleChatPushForTests();
+      assert.equal(captured.length, 1, "the crew is pushed before the restart");
+    });
+
+    // A fresh process has no push devices in memory; they must come back from Postgres.
+    const script = `
+      const { buildApp } = await import(process.argv[1]);
+      const { setChatPushTransport } = await import(new URL("./lib/chatPushDispatch.js", process.argv[1]).href);
+      const { _settleChatPushForTests } = await import(new URL("./routes/chatRoutes.js", process.argv[1]).href);
+      const [roomId, owner] = process.argv.slice(2);
+      const pushes = [];
+      setChatPushTransport(async (input) => {
+        pushes.push({ title: input.title, kind: input.kind, roomId: input.roomId, body: input.body, targets: input.targets });
+        return { delivered: input.targets.length, attempts: input.targets.length, failures: [], invalidDeviceIds: [] };
+      });
+      const app = buildApp();
+      await app.ready();
+      const sent = await app.inject({
+        method: "POST",
+        url: "/chat/rooms/" + roomId + "/messages",
+        payload: { clientMessageId: "post", text: "leaving aid 3, see you at aid 4" },
+        headers: { authorization: "Bearer " + owner }
+      });
+      await _settleChatPushForTests();
+      process.stdout.write("\\nRESULT:" + JSON.stringify({ status: sent.statusCode, pushes }) + "\\n");
+      await app.close();
+      process.exit(0);
+    `;
+    type Target = { platform: string; token: string; deviceId: string; apnsEnvironment?: string };
+    const result = runInFreshProcess<{
+      status: number;
+      pushes: Array<{ title: string; kind: string; roomId: string; body: string; targets: Target[] }>;
+    }>(script, [roomId, ownerToken]);
+    assert.equal(result.status, 201);
+    assert.equal(result.pushes.length, 1, "one push fan-out for the runner's message");
+    const push = result.pushes[0]!;
+    assert.equal(push.kind, "chat");
+    assert.equal(push.roomId, roomId);
+    assert.equal(push.title, "Leadville 100");
+    assert.match(push.body, /leaving aid 3, see you at aid 4/);
+    const targets = push.targets
+      .map((t) => ({ platform: t.platform, deviceId: t.deviceId, token: t.token, apnsEnvironment: t.apnsEnvironment ?? null }))
+      .sort((a, b) => a.deviceId.localeCompare(b.deviceId));
+    assert.deepEqual(
+      targets,
+      [
+        { platform: "ios", ...adaPhone, apnsEnvironment: "development" },
+        { platform: "android", ...boPhone, apnsEnvironment: null }
+      ].sort((a, b) => a.deviceId.localeCompare(b.deviceId)),
+      "Ada's debug iPhone (sandbox) and Bo's Pixel; not Cy's signed-out phone, not the runner's own"
+    );
+  }
+);
+
 test("account deletion removes the messages and photos a user sent, and nobody else's", async () => {
   await withApp(async (app) => {
     const owner = app.jwt.sign(claims("owner-gone"));

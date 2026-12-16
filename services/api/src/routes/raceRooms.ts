@@ -56,6 +56,7 @@ import {
   hasUsableBaselineTrack,
   nextVisitIndex,
   type ProjectionPing,
+  reachesRouteEnd,
   type LiveRatioAccumulator,
   type ProjectionPreviousState,
   recomputeRaceProjection
@@ -393,11 +394,21 @@ const updateRaceRoomMemberDisplayNameInput = z
   })
   .strict();
 
+/**
+ * A phone may report 0 m accuracy (iOS queues any value >= 0). That is "unknown", not invalid:
+ * read it as absent, so one such sample can't fail a whole batch and make the phone drop its backlog.
+ */
+const pingAccuracyMeters = z
+  .number()
+  .nonnegative()
+  .optional()
+  .transform((meters) => (meters === undefined || meters === 0 ? undefined : meters));
+
 const ingestAthletePingInput = z.object({
   latitude: z.number().gte(-90).lte(90),
   longitude: z.number().gte(-180).lte(180),
   recordedAt: z.iso.datetime(),
-  horizontalAccuracyMeters: z.number().positive().optional(),
+  horizontalAccuracyMeters: pingAccuracyMeters,
   uploadIntervalSeconds: z.number().int().min(10).max(900).optional()
 });
 
@@ -410,7 +421,7 @@ const ingestAthletePingBatchInput = z.object({
         latitude: z.number().gte(-90).lte(90),
         longitude: z.number().gte(-180).lte(180),
         recordedAt: z.iso.datetime(),
-        horizontalAccuracyMeters: z.number().positive().optional()
+        horizontalAccuracyMeters: pingAccuracyMeters
       })
     )
     .min(1)
@@ -917,6 +928,13 @@ let membershipWriteDelayForTests: (() => Promise<void>) | undefined;
 /** Test-only one-shot pause after join-by-code reads the member list and before it saves. */
 export function setMembershipWriteDelayForTests(delay: (() => Promise<void>) | undefined): void {
   membershipWriteDelayForTests = delay;
+}
+
+let inviteReadmitClearDelayForTests: (() => Promise<void>) | undefined;
+
+/** Test-only one-shot pause after an invite accept readmits a removed member and before it clears their removal. */
+export function setInviteReadmitClearDelayForTests(delay: (() => Promise<void>) | undefined): void {
+  inviteReadmitClearDelayForTests = delay;
 }
 
 /** Test-only signal when a caller has to wait for another runtime write on the same room. */
@@ -4418,6 +4436,11 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
 
       await saveRaceRoom(updatedRoom);
       if (removedAt !== undefined) {
+        const clearDelay = inviteReadmitClearDelayForTests;
+        if (clearDelay) {
+          inviteReadmitClearDelayForTests = undefined;
+          await clearDelay();
+        }
         await clearRoomRemoval(room.id, userId);
       }
       await saveRaceRoomInvite({
@@ -4642,12 +4665,9 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(404).send({ error: "Member not found" });
     }
 
-    // Recorded before the membership goes, so a failed write never leaves them out but able to rejoin.
-    await recordRoomRemoval(room.id, memberUserId, new Date().toISOString());
-
     let memberMissing = false;
     let ownerRemovalBlocked = false;
-    const updatedRoom = await commitRaceRoomUpdate(roomId, (latest) => {
+    const updatedRoom = await commitRaceRoomUpdateAsync(roomId, async (latest) => {
       if (!latest.memberships.some((member) => member.userId === memberUserId)) {
         memberMissing = true;
         return latest;
@@ -4656,6 +4676,10 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
         ownerRemovalBlocked = true;
         return latest;
       }
+      // Recorded before the membership goes, so a failed write never leaves them out but able to
+      // rejoin. Under the room lock, so an invite accept that is readmitting them clears its own
+      // removal first and can never clear this one.
+      await recordRoomRemoval(latest.id, memberUserId, new Date().toISOString());
       return {
         ...latest,
         memberships: latest.memberships.filter((member) => member.userId !== memberUserId)
@@ -4835,6 +4859,8 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
           }
         : null;
       let core: RaceRoomProjectionCore | undefined;
+      // The first sample at the route's end: the finish of a course with no finish checkpoint.
+      let reachedRouteEndAt: string | undefined;
       for (const sample of samples) {
         const ping = {
           pingId: sample.pingId,
@@ -4853,6 +4879,12 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
           routeMetricPoints,
           canonicalCourseLengthMeters: room.courseDistanceMeters
         });
+        if (
+          reachedRouteEndAt === undefined &&
+          reachesRouteEnd(snapshot?.lastProgressMeters, next.projection.progressMeters, next.projection.courseLengthMeters)
+        ) {
+          reachedRouteEndAt = ping.recordedAt;
+        }
         core = next.projection;
         snapshot = next.state;
         previousPing = ping;
@@ -4867,7 +4899,7 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
         if (cohort) enrichedCore = blendWithCohort(enrichedCore, cohort, Date.parse(raceAnchor));
       }
       const newest = samples[samples.length - 1]!;
-      if (justFinished(prev?.splitCrossedAt, enrichedCore, room.course)) {
+      if (justFinished(prev, enrichedCore, room.course, reachedRouteEndAt)) {
         // First crossing of the finish: keep what this race says about the plan, stops and slowdown.
         try {
           const effort = buildFinishedEffort({
@@ -4877,7 +4909,8 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
             core: enrichedCore,
             routeMetricPoints,
             raceAnchorIso: raceAnchor,
-            plannedPaceSecondsPerKm: room.plannedPaceSecondsPerKm
+            plannedPaceSecondsPerKm: room.plannedPaceSecondsPerKm,
+            ...(reachedRouteEndAt ? { reachedRouteEndAt } : {})
           });
           if (effort) {
             await recordFinishedEffort(effort);

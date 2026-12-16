@@ -451,6 +451,23 @@ export interface RaceRoomBilling {
   crewLimit?: number;
   /** Products that would change this room's entitlement, cheapest path first. */
   offers: BillingProductId[];
+  /**
+   * Whether the API can sell through web checkout (`POST /race-rooms/:roomId/billing/web-checkout`).
+   * The iPhone app pays on the web only when this is true and its App Store storefront is the US;
+   * otherwise it buys in the app. Absent from APIs older than web checkout.
+   */
+  webCheckout?: WebCheckoutAvailability;
+}
+
+/** `RaceRoomBilling.webCheckout`. */
+export interface WebCheckoutAvailability {
+  available: boolean;
+}
+
+/** `POST /race-rooms/:roomId/billing/web-checkout` 201 body: open `url` in Safari. */
+export interface WebCheckoutSessionResponse {
+  url: string;
+  expiresAt: string;
 }
 
 /** 409 body when a join, invite, or invite accept would exceed the room's crew tier. */

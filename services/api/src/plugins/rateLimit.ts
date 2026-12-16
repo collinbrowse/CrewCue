@@ -29,7 +29,12 @@ export const RATE_LIMITED_ROUTES: Readonly<Record<string, Limit>> = {
   // Each estimate runs the micro-model, and an unpaid race can compute and attach them before
   // paying. One route method each (POST and PUT), so the pattern alone names it.
   "/pacing-estimates": { max: 20, windowMs: HOUR },
-  "/race-rooms/:roomId/pacing-estimate": { max: 20, windowMs: HOUR }
+  "/race-rooms/:roomId/pacing-estimate": { max: 20, windowMs: HOUR },
+  // Each call creates a Stripe Checkout Session (Stripe API rate limits apply per account).
+  "/race-rooms/:roomId/billing/web-checkout": { max: 10, windowMs: MINUTE },
+  // Unauthenticated, so keyed by client IP. Stripe sends from a handful of IPs; well above its
+  // delivery rate for this app, and a 429 is retried by Stripe like any other failure.
+  "/billing/stripe": { max: 300, windowMs: MINUTE }
 };
 
 /**

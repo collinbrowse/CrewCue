@@ -26,8 +26,10 @@ export const PUSH_REQUEST_TIMEOUT_MS = 10_000;
 type Sleep = (ms: number) => Promise<void>;
 const realSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function emptyResult(): ChatPushDispatchResult {
-  return { delivered: 0, attempts: 0, failures: [], invalidDeviceIds: [] };
+type TransportResult = ChatPushDispatchResult & { invalidTokens: string[] };
+
+function emptyResult(): TransportResult {
+  return { delivered: 0, attempts: 0, failures: [], invalidDeviceIds: [], invalidTokens: [] };
 }
 
 /** A push with `expiresAtMs` is not sent once that time has come, a retry included. */
@@ -35,15 +37,24 @@ function isExpired(input: ChatPushDispatchInput, nowMs: number): boolean {
   return input.expiresAtMs !== undefined && nowMs >= input.expiresAtMs;
 }
 
+/**
+ * A part that rejected devices without naming their tokens leaves `invalidTokens` off the merged
+ * result, so the dispatcher falls back to pruning by device id rather than pruning nothing.
+ */
 function mergeResults(results: ChatPushDispatchResult[]): ChatPushDispatchResult {
   const out = emptyResult();
+  let tokensKnown = true;
   for (const r of results) {
     out.delivered += r.delivered;
     out.attempts += r.attempts;
     out.failures.push(...r.failures);
     out.invalidDeviceIds.push(...r.invalidDeviceIds);
+    if (r.invalidTokens) out.invalidTokens.push(...r.invalidTokens);
+    else if (r.invalidDeviceIds.length) tokensKnown = false;
   }
-  return out;
+  if (tokensKnown) return out;
+  const { invalidTokens: _unknown, ...rest } = out;
+  return rest;
 }
 
 /** Accepts raw PEM, PEM with literal "\n", or base64 of either. */
@@ -201,6 +212,7 @@ export function apnsTransport(
       const reason = apnsReason(response.body);
       if (response.status === 410 || APNS_DEAD_TOKEN_REASONS.has(reason)) {
         result.invalidDeviceIds.push(target.deviceId);
+        result.invalidTokens.push(target.token);
         result.failures.push({ deviceId: target.deviceId, reason: reason || "Unregistered" });
         return result;
       }
@@ -364,6 +376,7 @@ export function fcmTransport(
       const code = fcmErrorCode(text);
       if (status === 404 || code === "UNREGISTERED" || (status === 400 && code === "INVALID_ARGUMENT")) {
         result.invalidDeviceIds.push(target.deviceId);
+        result.invalidTokens.push(target.token);
         result.failures.push({ deviceId: target.deviceId, reason: code || "UNREGISTERED" });
         return result;
       }
