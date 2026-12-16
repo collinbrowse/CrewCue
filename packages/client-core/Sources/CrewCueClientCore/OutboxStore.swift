@@ -84,7 +84,10 @@ public actor OutboxStore: UserDataStore {
     public let userId: String
     public nonisolated let fileURL: URL
     /// Shared with course import so a queued GPX upload and a newer import cannot overlap.
-    public nonisolated let courseUploads = CourseUploadGate()
+    /// Starts from the tickets of the uploads still queued in the file: the gate's count lives in
+    /// memory, and a relaunch that began again at 0 would hold every queued upload as superseded,
+    /// then let it replace the first newer import once the count caught up with its ticket.
+    public nonisolated let courseUploads: CourseUploadGate
     private nonisolated let file: OutboxFile
     private var inFlight: Set<String> = []
     /// Course uploads the server throttled (429). The server counts unpaid course saves per user
@@ -118,12 +121,25 @@ public actor OutboxStore: UserDataStore {
         self.userId = userId
         self.pendingPingCap = pendingPingCap
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        self.fileURL = directory.appendingPathComponent("outbox.json")
-        self.file = OutboxFile(
+        let fileURL = directory.appendingPathComponent("outbox.json")
+        let file = OutboxFile(
             outbox: fileURL,
             watermarks: directory.appendingPathComponent("ping-watermarks.json")
         )
         try file.reclaimSending()
+        self.fileURL = fileURL
+        self.file = file
+        self.courseUploads = CourseUploadGate(generations: Self.queuedCourseUploadTickets(try file.read()))
+    }
+
+    /// The newest ticket among each room's queued course uploads.
+    nonisolated static func queuedCourseUploadTickets(_ operations: [StoredOperation]) -> [String: Int] {
+        var tickets: [String: Int] = [:]
+        for operation in operations where operation.type == "gpx" && operation.status == "pending" {
+            guard let ticket = courseUploadTicket(in: operation.payloadJSON) else { continue }
+            tickets[operation.roomId] = max(tickets[operation.roomId] ?? 0, ticket)
+        }
+        return tickets
     }
 
     /// Deletes the queue and closes this store. Later writes through any reference throw `closed`.
