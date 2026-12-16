@@ -10,6 +10,11 @@ public actor CourseUploadGate {
     private var chain: [String: Task<Void, Never>] = [:]
     private var waiting: [String: Int] = [:]
 
+    /// `generations`: the last ticket handed out per room, for a gate reopened over queued uploads.
+    public init(generations: [String: Int] = [:]) {
+        generation = generations
+    }
+
     public func bump(roomId: String) -> Int {
         let next = (generation[roomId] ?? 0) + 1
         generation[roomId] = next
