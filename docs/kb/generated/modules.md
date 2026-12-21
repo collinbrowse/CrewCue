@@ -229,7 +229,7 @@ Top-level Swift types per file in `packages/client-core/Sources` (shared by iOS 
 
 | Directory | Files | Lines |
 | --- | --- | --- |
-| `CrewCueClientCore` | 77 | 16940 |
+| `CrewCueClientCore` | 77 | 16961 |
 | `CrewCueClientCore/Generated` | 51 | 997 |
 
 ### iOS app (SwiftUI)
