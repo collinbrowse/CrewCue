@@ -10,7 +10,7 @@ Settings → **Delete account** → confirm. The app calls `DELETE /me`, then si
 
 | Data | What happens |
 | --- | --- |
-| Rooms where the user is the runner (`room.athleteId`) | **The room closes for everyone.** Room, invites, join code, task board, live ping/projection state, location track, WS4/WS5 state, snapshots, event log, chat notification prefs, the Stream channel, the finished-effort record and the course-history record made from it are all deleted. Crew members lose the room; its links return 404. |
+| Rooms the user owns: the runner (`room.athleteId`) while on the roster, or, while the race has no athlete, its creator | **The room closes for everyone.** Room, invites, join code, task board, live ping/projection state, location track, WS4/WS5 state, snapshots, event log, chat notification prefs, the Stream channel, the finished-effort record and the course-history record made from it are all deleted. Crew members lose the room; its links return 404. |
 | Rooms someone else runs | The user's membership is removed. Invites they sent, accepted or were addressed to are deleted. Their entries in the room's event log are re-attributed to `deleted-account`. The room keeps working for everyone else. |
 | Activity history (Strava + GPX), pacing estimates, finished efforts | Deleted. |
 | Push devices, chat notification prefs | Deleted. |
