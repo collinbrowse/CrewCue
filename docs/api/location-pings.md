@@ -10,7 +10,7 @@ Same JWT claims as other race-room routes (`sub`, `teamIds`, `roomRoles`).
 
 Order of checks:
 
-1. **401** — missing or invalid JWT / claims mapping.
+1. **401** — missing or invalid JWT / claims mapping. When Auth0's signing keys can't be read, every route answers a request that carries a token with **503** `auth_keys_unavailable` instead: clients retry a 503, but sign out and wipe the outbox on a 401.
 2. **404** — room does not exist.
 3. **403** — caller is not a room member.
 4. **402** / **403** — entitlement unpaid / expired (same semantics as `GET /race-rooms/:roomId`).
