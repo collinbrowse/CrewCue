@@ -179,10 +179,10 @@ Add these environment **variables** (not secrets). For production, the three Aut
 
 | Variable | Value |
 | --- | --- |
-| `CREWCUE_API_BASE_URL` | The https API, for example the Railway staging service URL for the first test builds (`https://<staging-host>`). Then the production host. |
+| `CREWCUE_API_BASE_URL` | The API address, **with `https://`**. Production: `https://crewcue-production.up.railway.app`. Without `https://` the release stops at its first check. |
 | `CREWCUE_AUTH0_DOMAIN` | The Auth0 tenant domain. Staging: `dev-ozh1r6603ymvszq6.us.auth0.com` |
 | `CREWCUE_AUTH0_CLIENT_ID` | The Auth0 native application's client id. Staging: `oRRfHuZS7jN2pd8wn9aAwRnyay0kuzia` |
-| `CREWCUE_AUTH0_AUDIENCE` | The API audience. Staging: `https://api.crewcue.staging` |
+| `CREWCUE_AUTH0_AUDIENCE` | The API's **Identifier** in Auth0, copied exactly, `https://` included. It must equal `AUTH0_AUDIENCE` in the same environment on Railway, or the API rejects everyone who signs in. Production: `https://crewcue-production-api`. Staging: `https://api.crewcue.staging` |
 | `CREWCUE_REVENUECAT_IOS_KEY` | RevenueCat → Project → API keys → the **Apple App Store public SDK key** (`appl_…`). Public by design; it ships in the app. |
 | `CREWCUE_REVENUECAT_ANDROID_KEY` | RevenueCat → Project → API keys → the **Google Play public SDK key** (`goog_…`). |
 

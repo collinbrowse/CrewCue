@@ -74,11 +74,22 @@ The production service deploys `main` automatically today, so every agent merge 
 
 1. [ ] Railway → CrewCue project → **production** environment → **CrewCue** service → Settings → Source → **Disconnect** the GitHub repo. Leave staging connected to `main`.
 2. [ ] Project Settings → Tokens → create a **project token** for the **production** environment. Save it as `RAILWAY_TOKEN` in the GitHub `release` environment.
-3. [ ] Production service variables: `NODE_ENV=production`, `PERSISTENCE_MODE=postgres`, `DATABASE_URL` (reference the production Postgres), `AUTH0_ISSUER` and `AUTH0_AUDIENCE` (step 4), `SENTRY_DSN` (step 8), the RevenueCat webhook secret (step 7), and the APNs and FCM values (steps 5 and 6).
+3. [ ] Production service variables. Railway → CrewCue project → **production** (switcher at the top) → **CrewCue** service → **Variables** → **New Variable**, then **Deploy** to apply them:
+
+   | Variables | Where the value comes from |
+   | --- | --- |
+   | `NODE_ENV=production`, `PERSISTENCE_MODE=postgres`, `DATABASE_URL` | Fixed values, and a reference to the production Postgres |
+   | `AUTH0_ISSUER`, `AUTH0_AUDIENCE`, `AUTH0_MGMT_*`, `ROOM_REMOVAL_HASH_KEY` | [Step 4](#4-auth0-production-in-the-existing-tenant-30-minutes) |
+   | `APNS_KEY_P8`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` | Step 5.6 (iPhone push) |
+   | `FCM_SERVICE_ACCOUNT_JSON` | Step 6.8 (Android push) |
+   | `CHAT_PHOTO_*` | Step 3.6 (chat photos) |
+   | `SENTRY_DSN` | Step 8 (crash reports) |
+   | `STRIPE_*`, `WEB_CHECKOUT` | Step 7.1, live values, once the iPhone checkout screen ships |
 4. [ ] Set `CREWCUE_API_BASE_URL` in the `release` environment to the address Railway already gives the production service, `https://crewcue-production.up.railway.app` (Settings → Networking shows it). No purchased domain is needed. The release check only wants `https` and a host that is not local.
 
    The address is built into each app version. If you move to your own domain later, new versions use it, but installed older versions keep calling the Railway address, so that address has to stay up until people update. Settle the domain before the public store launch (see [step 9](#9-domain-legal-and-support-pages-1-hour-mostly-reading)); test builds can use the Railway address.
 5. [ ] Turn on Postgres backups for the production database.
+6. [ ] Chat photos. On the production canvas, **Create → Bucket**, named `crewcue-chat-photos`. From the bucket's **Credentials** tab, set these on the CrewCue service: `CHAT_PHOTO_BUCKET` (bucket name), `CHAT_PHOTO_ENDPOINT` (endpoint URL), `CHAT_PHOTO_ACCESS_KEY_ID` and `CHAT_PHOTO_SECRET_ACCESS_KEY`. Until they are set, production answers photo uploads with 503 ([chat-push.md](chat-push.md#photos-bucket-variables)).
 
 ## 4. Auth0: production in the existing tenant (30 minutes)
 
@@ -178,10 +189,22 @@ After the first release build:
 
 1. [ ] **Agreements, Tax, and Banking** in App Store Connect: accept the **Paid Apps** agreement, then add bank and tax details. In-app purchases do not work until this shows Active, which can take a day or more.
 2. [ ] Enroll in the **App Store Small Business Program** (15% commission instead of 30%).
-3. [ ] Identifiers: register `com.crewcue.ios` with the Push Notifications and Sign in with Apple capabilities.
+3. [ ] [Identifiers](https://developer.apple.com/account/resources/identifiers/list): **+ → App IDs → App**, bundle id `com.crewcue.ios` (explicit), with **Push Notifications** and **Sign in with Apple** ticked.
 4. [ ] App Store Connect → New App → `com.crewcue.ios`.
 5. [ ] Users and Access → Integrations → App Store Connect API → generate a key with the **App Manager** role. Save `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64` and `APPLE_TEAM_ID` in the `release` environment.
-6. [ ] Keys → create an **APNs** auth key (.p8). Put the key, the key id and the team id in the Railway production variables that the push work names (agents add them with #563).
+6. [ ] **APNs key** (iPhone push). It is a different key from the App Store Connect one in step 5.
+   1. [Keys](https://developer.apple.com/account/resources/authkeys/list) → **+**. Name it `CrewCue Push` and tick **Apple Push Notifications service (APNs)**. If it asks for an environment, choose **Sandbox & Production**: TestFlight and App Store builds use production, debug builds use sandbox.
+   2. **Register**, then **Download**. Apple lets you download the `.p8` once. Keep a copy in your password manager.
+   3. Set these in Railway **production**:
+
+      | Variable | Value |
+      | --- | --- |
+      | `APNS_KEY_P8` | The whole `.p8` file, `BEGIN` and `END` lines included |
+      | `APNS_KEY_ID` | The key's 10-character id |
+      | `APNS_TEAM_ID` | Team ID, from **Membership details** |
+      | `APNS_TOPIC` | `com.crewcue.ios` |
+
+      All four are needed. With one missing the API sends no iPhone push and does not fail.
 7. [ ] In-app purchases → create three **consumables**: `race_pass` ($14.99), `crew_upgrade` ($9.99), `race_pass_full_crew` ($19.99), each with a display name, a description and a review screenshot.
 8. [ ] In-app purchase key (Users and Access → Integrations → In-App Purchase) for RevenueCat (step 7).
 9. [ ] TestFlight: create an **internal** group (you) and an **external** group (beta testers). Builds reach the internal group as soon as they finish processing. The external group needs Beta App Review the first time, which usually takes about a day.
@@ -199,10 +222,15 @@ After the first release build:
 5. [ ] Settings → License testing: add your beta testers' Google accounts so their purchases are free test purchases.
 6. [ ] Upload the first `.aab` by hand to **Internal testing** (Play's API cannot create the first release). Set `PLAY_RELEASE_STATUS=draft` in the `release` environment until the app's first review passes.
 7. [ ] Create the **Closed testing** track, add the tester list (an email list or a Google Group), and start the 14-day clock as soon as one build works end to end.
-8. [ ] Firebase: create a project, add the Android app `com.crewcue.android`, download `google-services.json` for the push work (#563), and create a service-account key for the API to send FCM messages.
+8. [ ] **Firebase** (Android push). It gives you two JSON files, and neither is the Google Play one (`PLAY_SERVICE_ACCOUNT_JSON`).
+   1. [Firebase console](https://console.firebase.google.com) → create a project by adding Firebase to the existing **CrewCue** Google Cloud project. Analytics can stay off.
+   2. **Add app → Android**, package `com.crewcue.android`. Download `google-services.json` and keep it outside the repo; git ignores it at `apps/android/app/google-services.json`. The app needs it at build time. The Release workflow does not add it yet, so release builds have no push until it does.
+   3. **Project settings → Service accounts → Generate new private key.** Set the whole contents of that second file as `FCM_SERVICE_ACCOUNT_JSON` in Railway **production**.
 9. [ ] Complete the forms: Data safety (same privacy table), content rating, target audience, and the background-location declaration with a short video once #562 ships.
 
 ## 7. RevenueCat (30 minutes)
+
+**Skip steps 1 to 4 below for now** (Stripe, step 7.1, still applies). On 2026-12-03 the owner chose to remove RevenueCat: the API will check store purchases itself. Until that work lands, the Release workflow still requires `CREWCUE_REVENUECAT_IOS_KEY` and `CREWCUE_REVENUECAT_ANDROID_KEY`, so the first release waits for it.
 
 1. [ ] Sign up (free). Create a project with an iOS app (bundle id, in-app purchase key from Apple step 8) and an Android app (package name, Play service-account JSON).
 2. [ ] Import the three products. Create an entitlement per product type, or leave the mapping to the billing PR, which will say exactly what it expects.
