@@ -55,12 +55,12 @@ struct BillingPurchaseView: View {
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .crewCueScreen(identifier: identifier, label: OnboardingCopy.racePassTitle)
         .refreshable {
             if fixture == nil {
                 await model?.activate(roomId: roomId)
             }
         }
-        .crewCueScreen(identifier: identifier, label: OnboardingCopy.racePassTitle)
         .barClose(identifier: "\(identifier).close", enabled: model?.working != true, action: onClose)
         .task(id: roomId ?? "") {
             if fixture == nil {
