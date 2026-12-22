@@ -2,7 +2,7 @@ import fp from "fastify-plugin";
 import fastifyJwt from "@fastify/jwt";
 import type { FastifyRequest } from "fastify";
 import type { IdentityClaims } from "@crewcue/contracts";
-import { isAuth0Configured, verifyAuth0AccessToken } from "../lib/auth0Jwt.js";
+import { AuthKeysUnavailableError, isAuth0Configured, verifyAuth0AccessToken } from "../lib/auth0Jwt.js";
 import { DEV_JWT_SECRET } from "../lib/authEnv.js";
 import { mapJwtPayloadToIdentity } from "../lib/authIdentity.js";
 import { readAutomationGuardConfig, validateAutomationAuthPayload } from "../lib/automationAuthGuard.js";
@@ -55,6 +55,9 @@ export const authPlugin = fp(async (app) => {
           claimNamespace: process.env.AUTH0_CLAIM_NAMESPACE?.trim(),
         });
       } catch (err) {
+        if (err instanceof AuthKeysUnavailableError) {
+          throw err;
+        }
         request.log.debug({ err }, "auth0_jwt_verify_failed");
         request.identity = undefined;
       }
