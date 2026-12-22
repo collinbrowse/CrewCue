@@ -177,15 +177,17 @@ final class FullWidthRowsTests: XCTestCase {
     }
 
     /// The paywall's options run to both edges below the column. Scrolled up, the first option
-    /// sits beside the column and narrows to keep clear of it, its Buy button too, while the rows
+    /// sits beside the column and narrows to keep clear of it, while the rows
     /// below still run to both edges; back at the top it runs to both edges again.
+    /// A region as wide as the window (an iPhone's status bar) has no "beside": rows scroll under it.
     func testThePaywallsRowsFollowTheColumnAsTheyScroll() {
         let app = launchReplay()
-        let occlusions = occlusions(app)
+        let window = app.windows.firstMatch.frame
+        let occlusions = occlusions(app).filter { $0.width < window.width - 1 }
         element(app, "crewcue.onboarding-race-preview.skip").tap()
         XCTAssertTrue(element(app, "crewcue.onboarding-paywall").waitForExistence(timeout: 10), "paywall missing")
         let first = element(app, "crewcue.onboarding-paywall.runner-plus-one")
-        let buy = element(app, "crewcue.onboarding-paywall.runner-plus-one.buy")
+        let confirm = element(app, "crewcue.onboarding-paywall.confirm")
         let second = element(app, "crewcue.onboarding-paywall.full-crew")
         let notNow = element(app, "crewcue.onboarding-paywall.not-now")
         assertEvenMargins(first, in: app, "You + 1 crew")
@@ -197,7 +199,7 @@ final class FullWidthRowsTests: XCTestCase {
             XCTAssertLessThan(first.frame.minY, column.maxY, "the swipe should leave You + 1 crew \(first.frame) beside the column \(column)")
         }
         assertFollowsTheColumn(first, in: app, occlusions, "You + 1 crew, scrolled")
-        assertClear(buy, of: occlusions, "You + 1 crew's Buy, scrolled")
+        assertClear(confirm, of: occlusions, "Confirm Purchase, scrolled")
         assertFollowsTheColumn(second, in: app, occlusions, "Your whole crew, scrolled")
         // Not now is a compact pill now, not a full-width row: it only has to stay clear.
         assertClear(notNow, of: occlusions, "Not now, scrolled")

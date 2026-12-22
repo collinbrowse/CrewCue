@@ -45,14 +45,26 @@ public struct RoomBillingState: Equatable, Sendable {
     /// Crew allowed besides the runner; nil when unlimited.
     public var crewLimit: Int?
     public var offers: [BillingProduct]
+    /// The API sells through Stripe web checkout. Whether this phone uses it is
+    /// `PurchaseRoute.decide` (iPhone, US storefront only).
+    public var webCheckoutAvailable: Bool
 
-    public init(roomId: String, isPaid: Bool, isUnlimited: Bool, crewCount: Int, crewLimit: Int?, offers: [BillingProduct]) {
+    public init(
+        roomId: String,
+        isPaid: Bool,
+        isUnlimited: Bool,
+        crewCount: Int,
+        crewLimit: Int?,
+        offers: [BillingProduct],
+        webCheckoutAvailable: Bool = false
+    ) {
         self.roomId = roomId
         self.isPaid = isPaid
         self.isUnlimited = isUnlimited
         self.crewCount = crewCount
         self.crewLimit = crewLimit
         self.offers = offers
+        self.webCheckoutAvailable = webCheckoutAvailable
     }
 
     public init(_ wire: RaceRoomBilling) {
@@ -63,7 +75,8 @@ public struct RoomBillingState: Equatable, Sendable {
             isUnlimited: unlimited,
             crewCount: Int(wire.crewCount),
             crewLimit: wire.crewLimit.map { Int($0) },
-            offers: wire.offers.compactMap(BillingProduct.init(rawValue:))
+            offers: wire.offers.compactMap(BillingProduct.init(rawValue:)),
+            webCheckoutAvailable: wire.webCheckout?.available ?? false
         )
     }
 
@@ -110,6 +123,9 @@ public enum PurchasePhase: Equatable, Sendable {
     case purchasing(BillingProduct)
     /// The store took the payment; waiting for the server (webhook) to unlock the room.
     case confirming(BillingProduct)
+    /// Web checkout is open in Safari. The app waits for the return link or the next time it
+    /// comes to the foreground, then polls the server (`BillingFlow.webReturn`).
+    case awaitingWeb(BillingProduct)
     case unlocked(RoomBillingState)
     /// Paid, but the server has not confirmed yet. Members see it once the webhook lands.
     case pending(BillingProduct)
@@ -121,6 +137,7 @@ public enum PurchasePhase: Equatable, Sendable {
         case .idle: return ""
         case .purchasing(let product): return "Opening the store for \(product.title)."
         case .confirming: return "Payment received. Unlocking your race."
+        case .awaitingWeb: return "Finish paying in Safari. Your race unlocks when you're back."
         case .unlocked(let state): return state.isUnlimited ? "Unlocked: unlimited crew." : "Unlocked: you plus 1 crew member."
         case .pending: return "Payment received. Unlocking can take a minute; pull to refresh."
         case .cancelled: return "Purchase cancelled."
@@ -294,7 +311,8 @@ enum BillingBridge {
             "hasCrewSeat": state.hasCrewSeat,
             "offers": state.offers.map(\.rawValue),
             "summary": state.summary,
-            "paywallStatus": state.paywallStatus
+            "paywallStatus": state.paywallStatus,
+            "webCheckoutAvailable": state.webCheckoutAvailable
         ]
         if let limit = state.crewLimit {
             row["crewLimit"] = limit
@@ -308,6 +326,7 @@ enum BillingBridge {
         case .idle: row["phase"] = "idle"
         case .purchasing: row["phase"] = "purchasing"
         case .confirming: row["phase"] = "confirming"
+        case .awaitingWeb: row["phase"] = "awaitingWeb"
         case .unlocked(let state):
             row["phase"] = "unlocked"
             row["billing"] = json(state)

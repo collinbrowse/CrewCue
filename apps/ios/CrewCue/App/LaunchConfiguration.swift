@@ -165,10 +165,13 @@ struct LaunchConfiguration: Equatable {
 
 /// Debug fake store knobs. `?webhookDelay=<seconds>` lets the server unlock late, the way a slow
 /// RevenueCat webhook does, so the billing poll shows. `?storeResult=fail|cancel` makes the fake
-/// store decline or cancel the way the App Store can.
+/// store decline or cancel the way the App Store can. `?route=web|store` forces the way to pay and
+/// `?return=paid|cancelled` plays Stripe's return from Safari (`FakeWebCheckout`).
 struct FakeStoreOptions: Equatable, Sendable {
     var webhookDelaySeconds: Double = 0
     var storeResult: String?
+    var route: PurchaseRoute?
+    var webReturn: WebCheckoutResult?
 
     mutating func apply(deeplink urlString: String) {
         guard let queryStart = urlString.firstIndex(of: "?") else { return }
@@ -181,6 +184,10 @@ struct FakeStoreOptions: Equatable, Sendable {
                 if let seconds = Double(bits[1]) { webhookDelaySeconds = max(0, seconds) }
             case "storeResult":
                 storeResult = String(bits[1])
+            case "route":
+                route = PurchaseRoute(rawValue: String(bits[1]))
+            case "return":
+                webReturn = WebCheckoutResult(rawValue: String(bits[1]))
             default:
                 break
             }

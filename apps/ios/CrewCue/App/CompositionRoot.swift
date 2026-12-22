@@ -31,7 +31,8 @@ struct CompositionRoot {
             fixtureOverlay: launch.fixtureOverlay,
             authConfiguration: launch.auth,
             sessionVault: vault,
-            purchaser: purchaser
+            purchaser: purchaser,
+            webCheckout: WebCheckouts.make(client: client, fakeStore: launch.fakeStore)
         )
         expiry.model = model
         model.racePreviewDevStart = launch.racePreviewDevStart

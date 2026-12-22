@@ -2,13 +2,18 @@ import SwiftUI
 import CrewCueClientCore
 
 /// Paywall (`crewcue.billing-purchase`). Live with a model; fixture copy when `fixture` is set.
+/// `crewcue://dev/billing-web-checkout` is the same page under its own identifiers.
 struct BillingPurchaseView: View {
+    static let racePassIdentifier = "crewcue.billing-purchase"
+    static let webCheckoutIdentifier = "crewcue.billing-web-checkout"
+
     var model: BillingPurchaseModel?
     var fixture: FeatureScreen?
     var roomId: String?
     var onContinue: () -> Void = {}
     /// The X at the top right: back to wherever the page was opened from (`ShellModel.leaveBilling`).
     var onClose: (() -> Void)?
+    var identifier = BillingPurchaseView.racePassIdentifier
     @Environment(\.crew) private var theme
 
     var body: some View {
@@ -22,21 +27,25 @@ struct BillingPurchaseView: View {
                         .font(CrewFont.bodyLarge)
                         .foregroundStyle(theme.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier("crewcue.billing-purchase.status")
+                        .accessibilityIdentifier("\(identifier).status")
                 }
                 if unlocked {
                     Button("Open race", action: onContinue)
                         .buttonStyle(.crewPrimary)
-                        .accessibilityIdentifier("crewcue.billing-purchase.continue")
+                        .accessibilityIdentifier("\(identifier).continue")
                 } else {
-                    BillingOfferButton(product: .racePass, price: price(.racePass), busy: working, enabled: canBuy) {
-                        Task { await model?.buy(.racePass) }
+                    plan(.racePass, id: "buy-pass")
+                    plan(.racePassFullCrew, id: "buy-full-crew")
+                    PurchaseConfirmButton(
+                        product: selected,
+                        price: price(selected),
+                        route: route,
+                        busy: model?.working == true,
+                        enabled: canBuy,
+                        identifier: "\(identifier).confirm"
+                    ) {
+                        Task { await model?.buy() }
                     }
-                    .accessibilityIdentifier("crewcue.billing-purchase.buy-pass")
-                    BillingOfferButton(product: .racePassFullCrew, price: price(.racePassFullCrew), busy: false, enabled: canBuy) {
-                        Task { await model?.buy(.racePassFullCrew) }
-                    }
-                    .accessibilityIdentifier("crewcue.billing-purchase.buy-full-crew")
                     BillingRedeemSection(
                         status: model?.redeemStatus ?? BillingRedeemCopy.empty,
                         enabled: canBuy,
@@ -46,12 +55,30 @@ struct BillingPurchaseView: View {
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .crewCueScreen(identifier: "crewcue.billing-purchase", label: OnboardingCopy.racePassTitle)
-        .barClose(identifier: "crewcue.billing-purchase.close", enabled: !working, action: onClose)
+        .crewCueScreen(identifier: identifier, label: OnboardingCopy.racePassTitle)
+        .refreshable {
+            if fixture == nil {
+                await model?.activate(roomId: roomId)
+            }
+        }
+        .barClose(identifier: "\(identifier).close", enabled: model?.working != true, action: onClose)
         .task(id: roomId ?? "") {
             if fixture == nil {
                 await model?.activate(roomId: roomId)
             }
+        }
+    }
+
+    private func plan(_ product: BillingProduct, id: String) -> some View {
+        PurchasePlanCard(
+            title: product.title,
+            detail: product.detail,
+            price: price(product),
+            selected: selected == product,
+            enabled: canBuy,
+            identifier: "\(identifier).\(id)"
+        ) {
+            model?.select(product)
         }
     }
 
@@ -63,41 +90,92 @@ struct BillingPurchaseView: View {
         fixture == nil && model?.unlocked == true
     }
 
-    private var working: Bool { model?.working ?? false }
+    private var selected: BillingProduct { model?.selected ?? .racePass }
 
-    private var canBuy: Bool {
-        guard fixture == nil, let model else { return false }
-        return !model.working && !model.loading && model.billing != nil
+    private var route: PurchaseRoute {
+        model?.route ?? (identifier == Self.webCheckoutIdentifier ? .web : .store)
     }
+
+    private var canBuy: Bool { fixture == nil && model?.canBuy == true }
 
     private func price(_ product: BillingProduct) -> String {
         model?.price(product) ?? product.fallbackPrice
     }
 }
 
-/// One store product: title, what it covers, and its price.
-struct BillingOfferButton: View {
-    let product: BillingProduct
+/// One plan on a paywall: what it covers and its price. Tapping picks it; Confirm Purchase buys it.
+struct PurchasePlanCard: View {
+    let title: String
+    let detail: String
     let price: String
-    var busy: Bool
+    var selected: Bool
     var enabled: Bool
+    let identifier: String
     let action: () -> Void
     @Environment(\.crew) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: product.detail)
-                .font(CrewFont.body)
-                .foregroundStyle(theme.body)
-            Button(action: action) {
-                Text(verbatim: "\(product.title) \u{00B7} \(price)")
+        Button(action: action) {
+            HStack(alignment: .top, spacing: CrewSpace.stackSm) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(.title3, weight: .semibold))
+                    .foregroundStyle(selected ? theme.primary : theme.body)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: title)
+                        .font(CrewFont.headline)
+                        .foregroundStyle(theme.ink)
+                    Text(verbatim: detail)
+                        .font(CrewFont.body)
+                        .foregroundStyle(theme.body)
+                    Text(verbatim: price)
+                        .font(CrewFont.button)
+                        .foregroundStyle(theme.ink)
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(.crewPillProminent)
-            .disabled(!enabled)
-            .crewBusy(busy)
-            .accessibilityLabel(Text(verbatim: "Buy \(product.title), \(price)"))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .crewCard()
+            .overlay {
+                RoundedRectangle(cornerRadius: CrewRadius.card, style: .continuous)
+                    .strokeBorder(selected ? theme.primary : .clear, lineWidth: 2)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: CrewRadius.card, style: .continuous))
         }
-        .crewCard()
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .animation(.snappy(duration: 0.15), value: selected)
+        .accessibilityLabel(Text(verbatim: "\(title), \(price). \(detail)"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// The paywall's one way to pay. The web route ends with the open-externally symbol, because the
+/// purchase continues in Safari (clients/behavior/billing-web-checkout.md).
+struct PurchaseConfirmButton: View {
+    let product: BillingProduct
+    let price: String
+    let route: PurchaseRoute
+    var busy: Bool
+    var enabled: Bool
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: CrewSpace.base) {
+                Text(verbatim: PurchaseButton.title)
+                if PurchaseButton.showsExternalSymbol(route) {
+                    Image(systemName: PurchaseButton.externalSymbol)
+                }
+            }
+        }
+        .buttonStyle(.crewPrimary)
+        .disabled(!enabled)
+        .crewBusy(busy)
+        .accessibilityLabel(Text(verbatim: PurchaseButton.accessibilityLabel(route: route, product: product, price: price)))
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -188,21 +266,24 @@ struct CrewUpgradeCard: View {
                     .foregroundStyle(theme.body)
                     .accessibilityIdentifier("crewcue.billing-upgrade.limit")
             }
-            if fixture != nil || model?.canBuy == true {
+            if fixture != nil || model?.offered == true {
                 let price = model?.price ?? BillingProduct.crewUpgrade.fallbackPrice
+                Text(verbatim: "\(BillingProduct.crewUpgrade.title) \u{00B7} \(price)")
+                    .font(CrewFont.headline)
+                    .foregroundStyle(theme.ink)
                 Text(verbatim: BillingProduct.crewUpgrade.detail)
                     .font(CrewFont.body)
                     .foregroundStyle(theme.body)
-                Button {
+                PurchaseConfirmButton(
+                    product: .crewUpgrade,
+                    price: price,
+                    route: model?.route ?? .store,
+                    busy: model?.working == true,
+                    enabled: fixture == nil && model?.canBuy == true,
+                    identifier: "crewcue.billing-upgrade.buy"
+                ) {
                     Task { await model?.buy() }
-                } label: {
-                    Text(verbatim: "Add Full Crew \u{00B7} \(price)")
                 }
-                .buttonStyle(.crewPillProminent)
-                .disabled(fixture != nil || model?.working == true)
-                .crewBusy(model?.working == true)
-                .accessibilityLabel(Text(verbatim: "Add Full Crew, \(price)"))
-                .accessibilityIdentifier("crewcue.billing-upgrade.buy")
             }
         }
         .crewCard()
@@ -233,6 +314,11 @@ struct CrewUpgradeView: View {
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(CrewBackground())
+        .refreshable {
+            if fixture == nil {
+                await model?.activate(roomId: roomId, role: role)
+            }
+        }
         .barClose(identifier: "crewcue.billing-upgrade.close", action: onBack)
         .task(id: "\(roomId ?? "")|\(role ?? "")") {
             if fixture == nil {

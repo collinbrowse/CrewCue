@@ -10,116 +10,99 @@ enum BillingRedeemCopy {
     static let offline = "Offline. Redeeming a code needs the network."
 }
 
-/// Paywall for one unpaid race (clients/behavior/billing-purchase.md, billing-redeem.md).
-/// The store takes the payment; only the server's billing read unlocks the race.
+/// Paywall for one unpaid race (clients/behavior/billing-purchase.md, billing-web-checkout.md,
+/// billing-redeem.md). `RaceCheckout` takes the payment by the route this phone offers.
 @MainActor
 @Observable
 final class BillingPurchaseModel {
-    private(set) var billing: RoomBillingState?
-    private(set) var status = ""
+    /// The plan Confirm Purchase buys. The cheaper one until the runner picks.
+    private(set) var selected = BillingProduct.racePass
     private(set) var redeemStatus = BillingRedeemCopy.empty
-    private(set) var prices: [BillingProduct: String] = [:]
-    private(set) var working = false
     private(set) var loading = false
-    private(set) var roomId: String?
 
-    private let client: AppClient
+    private var storePrices: [BillingProduct: String] = [:]
+    private let checkout: RaceCheckout
     private let purchaser: StorePurchaser
     private var generation = 0
 
-    init(client: AppClient, purchaser: StorePurchaser) {
-        self.client = client
+    init(client: AppClient, purchaser: StorePurchaser, web: WebCheckoutOpener) {
         self.purchaser = purchaser
+        checkout = RaceCheckout(name: "race-pass", client: client, purchaser: purchaser, web: web, resting: { $0.paywallStatus })
     }
 
+    var billing: RoomBillingState? { checkout.billing }
+    var status: String { checkout.status }
+    var working: Bool { checkout.working }
+    var roomId: String? { checkout.roomId }
     var unlocked: Bool { billing?.isPaid == true }
+    var route: PurchaseRoute { checkout.route(for: selected) }
+    var canBuy: Bool { !working && !loading && !checkout.pending && billing != nil && !unlocked }
 
+    /// The web charges the US prices the products already carry; the store sets its own.
     func price(_ product: BillingProduct) -> String {
-        prices[product] ?? product.fallbackPrice
+        if checkout.route(for: product) == .web { return product.fallbackPrice }
+        return storePrices[product] ?? product.fallbackPrice
+    }
+
+    func select(_ product: BillingProduct) {
+        guard canBuy else { return }
+        selected = product
     }
 
     func activate(roomId: String?) async {
         generation += 1
         let ticket = generation
-        let trimmed = roomId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !trimmed.isEmpty else {
-            self.roomId = nil
-            billing = nil
-            status = "No race yet."
-            return
-        }
-        if self.roomId != trimmed {
-            billing = nil
-            redeemStatus = BillingRedeemCopy.empty
-        }
-        self.roomId = trimmed
-        guard !working else { return }
         loading = true
         defer { if ticket == generation { loading = false } }
-        do {
-            let state = try await RaceDayAPI.billing(graph: client.graph, roomId: trimmed)
-            guard ticket == generation else { return }
-            billing = state
-            status = state.paywallStatus
-        } catch {
-            guard ticket == generation else { return }
-            let offline = BillingErrors.userFacing(error) == BillingErrors.offline
-            status = offline ? BillingErrors.offline.message : StorePurchasers.purchaseFailedMessage
-            // Redeeming also needs the network; say so where the Redeem button is.
-            if offline {
-                redeemStatus = BillingRedeemCopy.offline
-            }
+        if roomId != self.roomId {
+            redeemStatus = BillingRedeemCopy.empty
+            selected = .racePass
         }
+        let result = await checkout.load(roomId: roomId, noRaceStatus: "No race yet.")
+        guard ticket == generation else { return }
+        // Redeeming also needs the network; say so where the Redeem button is.
+        if result == .failed(offline: true) {
+            redeemStatus = BillingRedeemCopy.offline
+        } else if result == .loaded, redeemStatus == BillingRedeemCopy.offline {
+            redeemStatus = BillingRedeemCopy.empty
+        }
+        guard result != .noRace, result != .skipped else { return }
         let loaded = await purchaser.prices(for: [.racePass, .racePassFullCrew])
-        if ticket == generation { prices = loaded }
+        if ticket == generation { storePrices = loaded }
     }
 
-    func buy(_ product: BillingProduct) async {
-        guard let roomId, !working else { return }
-        working = true
-        defer { working = false }
-        status = PurchasePhase.purchasing(product).message
-        let store = await purchaser.purchase(product: product, roomId: roomId)
-        if store == .purchased {
-            status = PurchasePhase.confirming(product).message
-        }
-        let phase = await BillingFlow.complete(graph: client.graph, roomId: roomId, product: product, store: store)
-        apply(phase)
+    func buy() async {
+        guard canBuy else { return }
+        await checkout.buy(selected)
     }
 
     func redeem() async {
-        guard let roomId, !working else { return }
-        working = true
-        defer { working = false }
-        let store = await purchaser.presentRedeemSheet(roomId: roomId)
-        switch store {
-        case .purchased:
-            redeemStatus = BillingRedeemCopy.success
-            status = PurchasePhase.confirming(.racePass).message
-            apply(await BillingFlow.awaitUnlock(graph: client.graph, roomId: roomId, product: .racePass))
-        case .cancelled:
-            redeemStatus = BillingRedeemCopy.empty
-        case .failed(_, let offline):
-            redeemStatus = offline ? BillingRedeemCopy.offline : BillingRedeemCopy.error
+        await checkout.redeem(.racePass) { result in
+            switch result {
+            case .purchased:
+                redeemStatus = BillingRedeemCopy.success
+            case .cancelled:
+                redeemStatus = BillingRedeemCopy.empty
+            case .failed(_, let offline):
+                redeemStatus = offline ? BillingRedeemCopy.offline : BillingRedeemCopy.error
+            }
         }
     }
+
+    /// Runs when a return from Safari unlocked the race.
+    func onWebUnlock(_ action: @escaping () -> Void) { checkout.onWebUnlock = action }
+
+    func receiveWebReturn(_ link: WebCheckoutReturn) -> Bool { checkout.receive(link) }
+
+    func appBecameActive() async { await checkout.appBecameActive() }
 
     func clear() {
         generation += 1
-        billing = nil
-        status = ""
+        checkout.clear()
+        selected = .racePass
         redeemStatus = BillingRedeemCopy.empty
-        prices = [:]
-        working = false
+        storePrices = [:]
         loading = false
-        roomId = nil
-    }
-
-    private func apply(_ phase: PurchasePhase) {
-        status = phase.message
-        if case .unlocked(let state) = phase {
-            billing = state
-        }
     }
 }
 
@@ -127,23 +110,32 @@ final class BillingPurchaseModel {
 @MainActor
 @Observable
 final class CrewUpgradeModel {
-    private(set) var billing: RoomBillingState?
-    private(set) var status = ""
-    private(set) var price = BillingProduct.crewUpgrade.fallbackPrice
-    private(set) var working = false
     private(set) var role: String?
-    private(set) var roomId: String?
+    private(set) var loading = false
 
-    private let client: AppClient
+    private var storePrice: String?
+    private let checkout: RaceCheckout
     private let purchaser: StorePurchaser
     private var generation = 0
+    private static let product = BillingProduct.crewUpgrade
 
-    init(client: AppClient, purchaser: StorePurchaser) {
-        self.client = client
+    init(client: AppClient, purchaser: StorePurchaser, web: WebCheckoutOpener) {
         self.purchaser = purchaser
+        checkout = RaceCheckout(name: "crew-upgrade", client: client, purchaser: purchaser, web: web, resting: { $0.summary })
     }
 
-    var canBuy: Bool { billing?.offers.contains(.crewUpgrade) == true }
+    var billing: RoomBillingState? { checkout.billing }
+    var status: String { checkout.status }
+    var working: Bool { checkout.working }
+    var roomId: String? { checkout.roomId }
+    var route: PurchaseRoute { checkout.route(for: Self.product) }
+    var offered: Bool { billing?.offers.contains(Self.product) == true }
+    var canBuy: Bool { offered && !working && !loading && !checkout.pending }
+
+    var price: String {
+        if route == .web { return Self.product.fallbackPrice }
+        return storePrice ?? Self.product.fallbackPrice
+    }
 
     /// The runner's paid room has no crew seat left.
     var runnerLimitMessage: String? {
@@ -155,56 +147,33 @@ final class CrewUpgradeModel {
         generation += 1
         let ticket = generation
         self.role = role
-        let trimmed = roomId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !trimmed.isEmpty else {
-            self.roomId = nil
-            billing = nil
-            status = ""
-            return
-        }
-        self.roomId = trimmed
-        guard !working else { return }
-        do {
-            let state = try await RaceDayAPI.billing(graph: client.graph, roomId: trimmed)
-            guard ticket == generation else { return }
-            billing = state
-            status = state.summary
-        } catch {
-            guard ticket == generation else { return }
-            status = BillingErrors.userFacing(error) == BillingErrors.offline
-                ? BillingErrors.offline.message
-                : StorePurchasers.purchaseFailedMessage
-        }
-        let loaded = await purchaser.prices(for: [.crewUpgrade])
-        if ticket == generation, let localized = loaded[.crewUpgrade] {
-            price = localized
+        loading = true
+        defer { if ticket == generation { loading = false } }
+        let result = await checkout.load(roomId: roomId, noRaceStatus: "")
+        guard ticket == generation, result != .noRace, result != .skipped else { return }
+        let loaded = await purchaser.prices(for: [Self.product])
+        if ticket == generation, let localized = loaded[Self.product] {
+            storePrice = localized
         }
     }
 
     func buy() async {
-        guard let roomId, !working else { return }
-        working = true
-        defer { working = false }
-        let product = BillingProduct.crewUpgrade
-        status = PurchasePhase.purchasing(product).message
-        let store = await purchaser.purchase(product: product, roomId: roomId)
-        if store == .purchased {
-            status = PurchasePhase.confirming(product).message
-        }
-        let phase = await BillingFlow.complete(graph: client.graph, roomId: roomId, product: product, store: store)
-        status = phase.message
-        if case .unlocked(let state) = phase {
-            billing = state
-        }
+        guard canBuy else { return }
+        await checkout.buy(Self.product)
     }
+
+    /// Runs when a return from Safari unlocked the race.
+    func onWebUnlock(_ action: @escaping () -> Void) { checkout.onWebUnlock = action }
+
+    func receiveWebReturn(_ link: WebCheckoutReturn) -> Bool { checkout.receive(link) }
+
+    func appBecameActive() async { await checkout.appBecameActive() }
 
     func clear() {
         generation += 1
-        billing = nil
-        status = ""
-        price = BillingProduct.crewUpgrade.fallbackPrice
-        working = false
+        checkout.clear()
+        storePrice = nil
+        loading = false
         role = nil
-        roomId = nil
     }
 }

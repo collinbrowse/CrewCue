@@ -74,15 +74,15 @@ final class OnboardingRacePreviewTests: XCTestCase {
         let fullCrew = element(app, "crewcue.onboarding-paywall.full-crew")
         XCTAssertTrue(plusOne.exists)
         XCTAssertTrue(fullCrew.exists)
-        XCTAssertTrue(app.staticTexts["You + 1 crew"].exists)
-        XCTAssertTrue(app.staticTexts["Your whole crew"].exists)
         // No store on the fixture: the BillingProduct fallback prices, and nothing to buy.
-        let buyPass = element(app, "crewcue.onboarding-paywall.runner-plus-one.buy")
-        let buyFull = element(app, "crewcue.onboarding-paywall.full-crew.buy")
-        XCTAssertEqual(buyPass.label, "Buy Race Pass, $14.99")
-        XCTAssertEqual(buyFull.label, "Buy Race Pass + Full Crew, $19.99")
-        XCTAssertFalse(buyPass.isEnabled)
-        XCTAssertFalse(buyFull.isEnabled)
+        XCTAssertEqual(plusOne.label, "You + 1 crew, $14.99. You plus 1 crew member for this race.")
+        XCTAssertEqual(fullCrew.label, "Your whole crew, $19.99. You plus unlimited crew for this race.")
+        XCTAssertTrue(plusOne.isSelected, "the cheaper plan starts picked")
+        XCTAssertFalse(fullCrew.isSelected)
+        // One way to pay.
+        let confirm = element(app, "crewcue.onboarding-paywall.confirm")
+        XCTAssertEqual(confirm.label, "Confirm Purchase, Race Pass, $14.99")
+        XCTAssertFalse(confirm.isEnabled)
 
         // Back replays from the start; it never leaves onboarding.
         element(app, "crewcue.onboarding-paywall.back").tap()

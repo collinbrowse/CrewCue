@@ -1,18 +1,6 @@
 import Foundation
 import CrewCueClientCore
 
-/// The store seam (#649). Screens buy through this; only `RevenueCatPurchaser` imports RevenueCat.
-/// Every implementation reports a `StorePurchaseResult`, and the screen then waits for the server
-/// (`BillingFlow`) because only the webhook marks a room paid.
-@MainActor
-protocol StorePurchaser: AnyObject {
-    /// Localized store prices. Missing products fall back to `BillingProduct.fallbackPrice`.
-    func prices(for products: [BillingProduct]) async -> [BillingProduct: String]
-    func purchase(product: BillingProduct, roomId: String) async -> StorePurchaseResult
-    /// Apple's offer code sheet. `.purchased` means the sheet closed and the room may unlock.
-    func presentRedeemSheet(roomId: String) async -> StorePurchaseResult
-}
-
 @MainActor
 enum StorePurchasers {
     static let notConfiguredMessage = "Purchases aren't set up in this build."

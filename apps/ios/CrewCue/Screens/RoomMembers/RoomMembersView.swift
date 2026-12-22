@@ -66,6 +66,10 @@ struct RoomMembersView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .crewCueScreen(identifier: "crewcue.room-members", label: "Room members")
+        .refreshable {
+            await model.activate(userId: userId, roomId: roomId)
+            await upgradeModel?.activate(roomId: roomId, role: role)
+        }
         .accessibilityAction(.escape, onProfile)
         .task(id: activationID) {
             await model.activate(userId: userId, roomId: roomId)

@@ -2,9 +2,9 @@ import SwiftUI
 import CrewCueClientCore
 
 /// The paywall that ends the replay (`crewcue.onboarding-paywall`): "You + 1 crew" (Race Pass) or
-/// "Your whole crew" (Race Pass + Full Crew), each with the store's localized price (the
-/// `BillingProduct` fallback until it answers). `BillingPurchaseModel` does the purchase; only the
-/// server's billing read unlocks the race, and then `onPurchased` runs once.
+/// "Your whole crew" (Race Pass + Full Crew), each with its price, and one Confirm Purchase button
+/// for the picked one. `BillingPurchaseModel` does the purchase, on the web or in the store; only
+/// the server's billing read unlocks the race, and then `onPurchased` runs once.
 ///
 /// Regular width puts the two options side by side, compact width stacks them, and so do the
 /// accessibility text sizes at any width. Back (the bar's, like every onboarding step) returns to
@@ -23,7 +23,7 @@ struct OnboardingPaywallView: View {
     struct Option: Identifiable {
         let title: String
         let product: BillingProduct
-        /// Stable accessibility id; the buy button adds `.buy`.
+        /// Stable accessibility id.
         let id: String
     }
 
@@ -48,15 +48,15 @@ struct OnboardingPaywallView: View {
                     : AnyLayout(VStackLayout(alignment: .leading, spacing: CrewSpace.gutter))
                 layout {
                     ForEach(Self.options) { option in
-                        PaywallOptionCard(
+                        PurchasePlanCard(
                             title: option.title,
-                            product: option.product,
+                            detail: option.product.detail,
                             price: price(option.product),
-                            busy: billing?.working == true,
+                            selected: selected == option.product,
                             enabled: canBuy,
                             identifier: option.id
                         ) {
-                            Task { await billing?.buy(option.product) }
+                            billing?.select(option.product)
                         }
                         .avoidsReservedRegions()
                         // Stacked, each option pads itself and decides its own width: scrolled up
@@ -73,6 +73,10 @@ struct OnboardingPaywallView: View {
             }
             .padding(.vertical, CrewSpace.margin)
             .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .refreshable {
+            guard let billing, roomId != nil else { return }
+            await billing.activate(roomId: roomId)
         }
         .animation(.snappy(duration: 0.3), value: sideBySide)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -120,6 +124,16 @@ struct OnboardingPaywallView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("crewcue.onboarding-paywall.status")
             }
+            PurchaseConfirmButton(
+                product: selected,
+                price: price(selected),
+                route: billing?.route ?? .store,
+                busy: billing?.working == true,
+                enabled: canBuy,
+                identifier: "crewcue.onboarding-paywall.confirm"
+            ) {
+                Task { await billing?.buy() }
+            }
             BillingRedeemSection(
                 status: billing?.redeemStatus ?? BillingRedeemCopy.empty,
                 enabled: canBuy,
@@ -145,49 +159,12 @@ struct OnboardingPaywallView: View {
 
     private var canBuy: Bool {
         guard let billing, forThisRace else { return false }
-        return !billing.working && !billing.loading && !billing.unlocked
+        return billing.canBuy
     }
+
+    private var selected: BillingProduct { billing?.selected ?? .racePass }
 
     private func price(_ product: BillingProduct) -> String {
         billing?.price(product) ?? product.fallbackPrice
-    }
-}
-
-/// One paywall option: who it covers, what it is, and the store product with its price.
-struct PaywallOptionCard: View {
-    let title: String
-    let product: BillingProduct
-    let price: String
-    var busy: Bool
-    var enabled: Bool
-    let identifier: String
-    let action: () -> Void
-    @Environment(\.crew) private var theme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: CrewSpace.stackSm) {
-            Text(title)
-                .font(CrewFont.headline)
-                .foregroundStyle(theme.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-            Text(verbatim: product.detail)
-                .font(CrewFont.body)
-                .foregroundStyle(theme.body)
-                .fixedSize(horizontal: false, vertical: true)
-            Button(action: action) {
-                Text(verbatim: "\(product.title) \u{00B7} \(price)")
-            }
-            .buttonStyle(.crewPillProminent)
-            .disabled(!enabled)
-            .crewBusy(busy)
-            .accessibilityLabel(Text(verbatim: OnboardingCopy.paywallBuyLabel(product: product, price: price)))
-            .accessibilityIdentifier("\(identifier).buy")
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .crewCard()
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(identifier)
-        .accessibilityLabel(title)
     }
 }
