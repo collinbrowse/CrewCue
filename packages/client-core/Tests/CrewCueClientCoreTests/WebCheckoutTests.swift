@@ -266,3 +266,24 @@ private func json(status: Int, _ body: String) -> HTTPResponse {
     #expect(BillingBridge.json(phase)["phase"] as? String == "awaitingWeb")
     #expect(transport.sent.count == 1)
 }
+
+@Test func aCheckoutPageIsReopenedOnlyForTheSamePurchaseUntilItIsNearlyExpired() throws {
+    let session = WebCheckoutSession(url: try #require(URL(string: "https://checkout.stripe.com/c/pay/cs_1")), expiresAt: "2026-12-22T12:31:00.000Z")
+    let visit = WebCheckoutVisit(roomId: "room-1", product: .racePass, session: session)
+    let expires = try #require(ScheduleFormat.parseISO8601("2026-12-22T12:31:00.000Z"))
+    #expect(visit.canReopen(roomId: "room-1", product: .racePass, now: expires.addingTimeInterval(-600)))
+    #expect(!visit.canReopen(roomId: "room-1", product: .racePass, now: expires.addingTimeInterval(-60)))
+    #expect(!visit.canReopen(roomId: "room-1", product: .racePass, now: expires.addingTimeInterval(60)))
+    #expect(!visit.canReopen(roomId: "room-1", product: .racePassFullCrew, now: expires.addingTimeInterval(-600)))
+    #expect(!visit.canReopen(roomId: "room-2", product: .racePass, now: expires.addingTimeInterval(-600)))
+    let unreadable = WebCheckoutVisit(roomId: "room-1", product: .racePass, session: WebCheckoutSession(url: session.url, expiresAt: "soon"))
+    #expect(!unreadable.canReopen(roomId: "room-1", product: .racePass, now: expires.addingTimeInterval(-600)))
+}
+
+@Test func theWebCheckoutScreenShowsTheChecklistCopy() {
+    #expect(CrewCueClientCore.featureScreen(id: "billing-web-checkout", state: .success).accessibilityIdentifier == "crewcue.billing-web-checkout")
+    #expect(CrewCueClientCore.featureScreen(id: "billing-web-checkout", state: .success).body == "Unlocked: you plus 1 crew member.")
+    #expect(CrewCueClientCore.featureScreen(id: "billing-web-checkout", state: .empty).body == "Finish paying in Safari. Your race unlocks when you're back.")
+    #expect(CrewCueClientCore.featureScreen(id: "billing-web-checkout", state: .error).body == "This race already has that. Pull to refresh.")
+    #expect(CrewCueClientCore.featureScreen(id: "billing-web-checkout", state: .offline).body == "Offline. Purchases need the network.")
+}

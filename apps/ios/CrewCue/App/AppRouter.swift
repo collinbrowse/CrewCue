@@ -3,6 +3,7 @@ import CrewCueClientCore
 
 struct AppRouter: View {
     @Bindable var model: ShellModel
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         // Each screen in the stack reads the window's occlusion regions (the cameras' column on
@@ -18,9 +19,12 @@ struct AppRouter: View {
         .onOpenURL { url in
             model.open(url)
         }
-        // A Universal Link (the join page, `applinks:collinbrowse.github.io`) arrives as a
-        // browsing activity. `open` accepts only join links from it; the AASA file limits the
-        // site's paths to `/crewcue/join/*`.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { model.appBecameActive() }
+        }
+        // A Universal Link (the join page and web checkout's return page,
+        // `applinks:collinbrowse.github.io`) arrives as a browsing activity. `open` accepts only
+        // those links from it; the AASA file limits the site's paths to theirs.
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
             if let url = activity.webpageURL {
                 model.open(url)

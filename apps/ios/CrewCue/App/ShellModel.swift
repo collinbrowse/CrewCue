@@ -95,8 +95,10 @@ final class ShellModel {
         fixtureOverlay: Bool,
         authConfiguration: Auth0Configuration,
         sessionVault: any SessionVault = InMemorySessionVault(),
-        purchaser: StorePurchaser = UnavailablePurchaser()
+        purchaser: StorePurchaser = UnavailablePurchaser(),
+        webCheckout: WebCheckoutOpener? = nil
     ) {
+        let web = webCheckout ?? SafariWebCheckout(client: client)
         self.client = client
         self.sessionVault = sessionVault
         self.route = route
@@ -120,8 +122,8 @@ final class ShellModel {
         self.chatModel = ChatModel(client: client)
         self.chatPrefsModel = ChatNotificationPrefsModel(client: client)
         self.pushModel = PushRegistrationModel(client: client)
-        self.billingModel = BillingPurchaseModel(client: client, purchaser: purchaser)
-        self.upgradeModel = CrewUpgradeModel(client: client, purchaser: purchaser)
+        self.billingModel = BillingPurchaseModel(client: client, purchaser: purchaser, web: web)
+        self.upgradeModel = CrewUpgradeModel(client: client, purchaser: purchaser, web: web)
         self.onboarding = OnboardingModel(
             store: try? AppDirectories.onboardingStore(),
             clock: client.graph.clock,
@@ -625,6 +627,11 @@ final class ShellModel {
         case nil:
             break
         }
+        // Back from web checkout, in every build: the screen that is waiting stays where it is.
+        if let link = WebCheckoutReturnLink.parse(url) {
+            receiveWebCheckoutReturn(url, link: link)
+            return
+        }
         guard url.scheme?.caseInsensitiveCompare("crewcue") == .orderedSame else { return }
         if DevLinks.enabled, Route.parse(url.absoluteString)?.featureId == "run-share-import" {
             openRunShareDevLink(url.absoluteString)
@@ -652,6 +659,21 @@ final class ShellModel {
         if !fixtureOverlay {
             enterShellIfNeeded()
         }
+    }
+
+    /// Stripe's return link. The paywall waiting on that race takes it. With none waiting (the
+    /// app was closed while the buyer was in Safari) the race list is read again, because the
+    /// server decides what is paid; a link for any other race does nothing.
+    private func receiveWebCheckoutReturn(_ url: URL, link: WebCheckoutReturn) {
+        if billingModel.receiveWebReturn(url) || upgradeModel.receiveWebReturn(url) { return }
+        guard isSignedIn, link.roomId == signedInRoomId else { return }
+        Task { await loadRaces() }
+    }
+
+    /// The app is in front again: a purchase left in Safari may be paid by now.
+    func appBecameActive() {
+        Task { await billingModel.appBecameActive() }
+        Task { await upgradeModel.appBecameActive() }
     }
 
     /// `crewcue://dev/run-share-import?file=<name>`: the import sheet with a file from the app's

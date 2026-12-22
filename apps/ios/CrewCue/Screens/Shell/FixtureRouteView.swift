@@ -18,6 +18,8 @@ struct FixtureRouteView: View {
             BrandLoaderView(screen: screen)
         case "billing-purchase":
             BillingPurchaseView(fixture: screen)
+        case "billing-web-checkout":
+            BillingPurchaseView(fixture: screen, identifier: BillingPurchaseView.webCheckoutIdentifier)
         case "billing-redeem":
             BillingRedeemView(fixture: screen)
         case "billing-upgrade":
@@ -109,7 +111,7 @@ struct ProductRouteView: View {
             FixtureRouteView(route: model.route, screen: model.screen, shell: model)
         case "auth-sign-in":
             AuthOrShell(model: model)
-        case "billing-purchase", "billing-redeem", "billing-upgrade":
+        case "billing-purchase", "billing-redeem", "billing-upgrade", "billing-web-checkout":
             BillingRouteView(model: model)
         case "app-shell", "map-track", "chat-thread", "chat-notification-prefs", "push-registration", "profile", "strava", "activity-import", "account-deletion", "room-members", "invite-share", "readouts-incidents", "race-rename", "race-delete":
             ShellOrSignedOut(model: model)
@@ -293,7 +295,10 @@ struct BillingRouteView: View {
                     model: model.billingModel,
                     roomId: model.signedInRoomId,
                     onContinue: openRace,
-                    onClose: { model.leaveBilling() }
+                    onClose: { model.leaveBilling() },
+                    identifier: model.route.featureId == "billing-web-checkout"
+                        ? BillingPurchaseView.webCheckoutIdentifier
+                        : BillingPurchaseView.racePassIdentifier
                 )
             }
         }

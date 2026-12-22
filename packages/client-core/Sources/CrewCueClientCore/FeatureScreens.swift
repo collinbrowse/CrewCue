@@ -172,6 +172,8 @@ private struct FeatureCopy {
             return FeatureCopy(accessibilityIdentifier: "crewcue.billing-purchase", title: "Race Pass", body: billingPurchaseBody(state))
         case "billing-upgrade":
             return FeatureCopy(accessibilityIdentifier: "crewcue.billing-upgrade", title: "Full Crew", body: billingUpgradeBody(state))
+        case "billing-web-checkout":
+            return FeatureCopy(accessibilityIdentifier: "crewcue.billing-web-checkout", title: "Race Pass", body: billingWebCheckoutBody(state))
         case "billing-redeem":
             return FeatureCopy(accessibilityIdentifier: "crewcue.billing-redeem", title: "Redeem code", body: billingRedeemBody(state))
         case "onboarding-runner-setup":
@@ -543,6 +545,16 @@ private func billingUpgradeBody(_ state: FeatureState) -> String {
     case .empty: "Race Pass: you plus 1 crew member (1 of 1 joined)."
     case .error: "This race is full. Ask the runner to add Full Crew so more crew can join."
     case .offline: "Offline. Purchases need the network."
+    }
+}
+
+/// Copy for clients/behavior/billing-web-checkout.md.
+private func billingWebCheckoutBody(_ state: FeatureState) -> String {
+    switch state {
+    case .success: "Unlocked: you plus 1 crew member."
+    case .empty: PurchasePhase.awaitingWeb(.racePass).message
+    case .error: WebCheckoutErrors.alreadyCovered.message
+    case .offline: BillingErrors.offline.message
     }
 }
 

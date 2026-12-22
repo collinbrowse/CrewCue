@@ -324,6 +324,7 @@ actor CourseImportTransport: HTTPTransport {
         ("crewcue://dev/billing-purchase", "billing-purchase"),
         ("crewcue://dev/billing-upgrade", "billing-upgrade"),
         ("crewcue://dev/billing-redeem", "billing-redeem"),
+        ("crewcue://dev/billing-web-checkout", "billing-web-checkout"),
         ("crewcue://dev/onboarding-runner-setup", "onboarding-runner-setup"),
         ("crewcue://dev/onboarding-race-preview", "onboarding-race-preview"),
         ("crewcue://dev/race-rename", "race-rename"),

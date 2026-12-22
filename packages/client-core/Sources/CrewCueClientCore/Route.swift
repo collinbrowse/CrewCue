@@ -65,6 +65,7 @@ public struct Route: Equatable, Hashable, Sendable {
         case "dev/billing-purchase": "billing-purchase"
         case "dev/billing-upgrade": "billing-upgrade"
         case "dev/billing-redeem": "billing-redeem"
+        case "dev/billing-web-checkout": "billing-web-checkout"
         case "dev/onboarding-runner-setup": "onboarding-runner-setup"
         case "dev/onboarding-race-preview": "onboarding-race-preview"
         case "dev/onboarding-runner-tour": "onboarding-runner-tour"

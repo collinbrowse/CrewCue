@@ -67,6 +67,31 @@ public struct WebCheckoutSession: Equatable, Sendable {
     }
 }
 
+/// A checkout page this phone opened for one race and product. Kept so that tapping Confirm
+/// Purchase again reopens the same page: a second page for the same purchase could be paid too.
+public struct WebCheckoutVisit: Equatable, Sendable {
+    public var roomId: String
+    public var product: BillingProduct
+    public var session: WebCheckoutSession
+
+    public init(roomId: String, product: BillingProduct, session: WebCheckoutSession) {
+        self.roomId = roomId
+        self.product = product
+        self.session = session
+    }
+
+    /// Too close to Stripe's expiry to send someone back to type a card number.
+    public static let reopenMarginSeconds: Double = 120
+
+    /// Whether to reopen this page instead of asking for a new one. False once it has (nearly)
+    /// expired, or when its expiry can't be read.
+    public func canReopen(roomId: String, product: BillingProduct, now: Date) -> Bool {
+        guard self.roomId == roomId, self.product == product,
+              let expires = ScheduleFormat.parseISO8601(session.expiresAt) else { return false }
+        return expires.timeIntervalSince(now) > Self.reopenMarginSeconds
+    }
+}
+
 /// What tapping the web route's button leads to.
 public enum WebCheckoutStart: Equatable, Sendable {
     /// Open this page in Safari, then wait (`PurchasePhase.awaitingWeb`).
