@@ -9,7 +9,7 @@ Mechanical signals worth a human look. Each is a pointer, not a verdict; triage 
 | Room-scoped routes with no membership check detected | 1 |
 | Source files ≥ 800 lines | 21 |
 | In-process timers in the API | 4 |
-| API lib modules with no same-named test | 51 |
+| API lib modules with no same-named test | 52 |
 | Native features not passing on both platforms | 17 |
 | Files with TODO/FIXME/HACK | 0 |
 
@@ -19,8 +19,8 @@ Confirm each is public on purpose, or guarded somewhere the generator cannot see
 
 | Method | Path | Source |
 | --- | --- | --- |
-| POST | `/billing/revenuecat` | [services/api/src/routes/billingRoutes.ts:111](../../../services/api/src/routes/billingRoutes.ts#L111) |
-| POST | `/billing/admin/comp` | [services/api/src/routes/billingRoutes.ts:226](../../../services/api/src/routes/billingRoutes.ts#L226) |
+| POST | `/billing/revenuecat` | [services/api/src/routes/billingRoutes.ts:135](../../../services/api/src/routes/billingRoutes.ts#L135) |
+| POST | `/billing/admin/comp` | [services/api/src/routes/billingRoutes.ts:415](../../../services/api/src/routes/billingRoutes.ts#L415) |
 | POST | `/chat/devices` | [services/api/src/routes/chatRoutes.ts:457](../../../services/api/src/routes/chatRoutes.ts#L457) |
 | POST | `/chat/push/tokens` | [services/api/src/routes/chatRoutes.ts:458](../../../services/api/src/routes/chatRoutes.ts#L458) |
 | GET | `/health/live` | [services/api/src/routes/health.ts:6](../../../services/api/src/routes/health.ts#L6) |
@@ -41,14 +41,14 @@ Files over 800 lines concentrate merge conflicts and review misses.
 
 | File | Lines |
 | --- | --- |
-| [services/api/src/routes/raceRooms.ts](../../../services/api/src/routes/raceRooms.ts) | 6134 |
+| [services/api/src/routes/raceRooms.ts](../../../services/api/src/routes/raceRooms.ts) | 6147 |
 | [packages/client-core/Sources/CrewCueClientCore/RuntimeBridge.swift](../../../packages/client-core/Sources/CrewCueClientCore/RuntimeBridge.swift) | 2366 |
 | [apps/android/app/src/main/kotlin/com/crewcue/android/ui/ShellViewModel.kt](../../../apps/android/app/src/main/kotlin/com/crewcue/android/ui/ShellViewModel.kt) | 1649 |
 | [apps/android/app/src/main/kotlin/com/crewcue/android/ui/onboarding/RunnerSetupViewModel.kt](../../../apps/android/app/src/main/kotlin/com/crewcue/android/ui/onboarding/RunnerSetupViewModel.kt) | 1516 |
 | [services/api/src/lib/roomPersistence.ts](../../../services/api/src/lib/roomPersistence.ts) | 1479 |
 | [packages/map-core/src/courseParse.ts](../../../packages/map-core/src/courseParse.ts) | 1415 |
+| [packages/contracts/src/index.ts](../../../packages/contracts/src/index.ts) | 1299 |
 | [apps/ios/CrewCue/Screens/Map/MapView.swift](../../../apps/ios/CrewCue/Screens/Map/MapView.swift) | 1290 |
-| [packages/contracts/src/index.ts](../../../packages/contracts/src/index.ts) | 1282 |
 | [apps/ios/CrewCue/Screens/Pace/PaceView.swift](../../../apps/ios/CrewCue/Screens/Pace/PaceView.swift) | 1259 |
 | [apps/ios/CrewCue/App/ShellModel.swift](../../../apps/ios/CrewCue/App/ShellModel.swift) | 1202 |
 | [apps/ios/CrewCue/Screens/Onboarding/RunnerSetupModel.swift](../../../apps/ios/CrewCue/Screens/Onboarding/RunnerSetupModel.swift) | 1173 |
@@ -60,8 +60,8 @@ Files over 800 lines concentrate merge conflicts and review misses.
 | [services/api/src/routes/raceRoomSchedule.ts](../../../services/api/src/routes/raceRoomSchedule.ts) | 914 |
 | [apps/ios/CrewCue/Screens/Onboarding/RunnerSetupView.swift](../../../apps/ios/CrewCue/Screens/Onboarding/RunnerSetupView.swift) | 872 |
 | [apps/android/app/src/main/kotlin/com/crewcue/android/data/RaceDayBridge.kt](../../../apps/android/app/src/main/kotlin/com/crewcue/android/data/RaceDayBridge.kt) | 860 |
+| [packages/client-core/Sources/CrewCueClientCore/OutboxStore.swift](../../../packages/client-core/Sources/CrewCueClientCore/OutboxStore.swift) | 844 |
 | [packages/client-core/Sources/CrewCueClientCore/RaceDayAPI.swift](../../../packages/client-core/Sources/CrewCueClientCore/RaceDayAPI.swift) | 839 |
-| [packages/client-core/Sources/CrewCueClientCore/OutboxStore.swift](../../../packages/client-core/Sources/CrewCueClientCore/OutboxStore.swift) | 828 |
 
 ## In-process timers (API)
 
@@ -124,6 +124,7 @@ May still be covered through route tests; check before relying on it.
 - [services/api/src/lib/roomPersistence.ts](../../../services/api/src/lib/roomPersistence.ts)
 - [services/api/src/lib/roomRemovalStore.ts](../../../services/api/src/lib/roomRemovalStore.ts)
 - [services/api/src/lib/slowdownShrinkage.ts](../../../services/api/src/lib/slowdownShrinkage.ts)
+- [services/api/src/lib/stripeCheckout.ts](../../../services/api/src/lib/stripeCheckout.ts)
 - [services/api/src/lib/testCourseRouteLayer.ts](../../../services/api/src/lib/testCourseRouteLayer.ts)
 - [services/api/src/lib/testFreshProcess.ts](../../../services/api/src/lib/testFreshProcess.ts)
 - [services/api/src/lib/testPushTokens.ts](../../../services/api/src/lib/testPushTokens.ts)
