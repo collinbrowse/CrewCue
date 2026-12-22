@@ -26,7 +26,8 @@ export function looksLikeZip(bytes: Uint8Array): boolean {
 /**
  * Files in the archive, in directory order. Folders, macOS resource forks (`__MACOSX/`, `._*`) and
  * hidden files are skipped. Stops with ZipArchiveError past `maxEntries` or when an entry would
- * inflate beyond `maxEntryBytes` / the total beyond `maxTotalBytes`.
+ * inflate beyond `maxEntryBytes` / the total beyond `maxTotalBytes`. An entry that unpacks to
+ * anything but the size the directory lists for it is refused as unreadable.
  */
 export function readZipEntries(
   bytes: Uint8Array,
@@ -105,13 +106,15 @@ export function* zipEntries(
       content = data;
     } else if (method === 8) {
       try {
-        content = new Uint8Array(inflateRawSync(data, { maxOutputLength: limits.maxEntryBytes }));
+        // Never past the size the directory lists: the caps above count that size.
+        content = new Uint8Array(inflateRawSync(data, { maxOutputLength: Math.max(1, size) }));
       } catch {
         throw new ZipArchiveError("Couldn't read this .zip file.");
       }
     } else {
       throw new ZipArchiveError("This .zip uses a compression CrewCue can't read.");
     }
+    if (content.length !== size) throw new ZipArchiveError("Couldn't read this .zip file.");
     count += 1;
     yield { name: base, bytes: content };
   }
