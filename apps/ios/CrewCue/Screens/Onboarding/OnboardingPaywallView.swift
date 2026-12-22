@@ -74,6 +74,10 @@ struct OnboardingPaywallView: View {
             .padding(.vertical, CrewSpace.margin)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .refreshable {
+            guard let billing, roomId != nil else { return }
+            await billing.activate(roomId: roomId)
+        }
         .animation(.snappy(duration: 0.3), value: sideBySide)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(CrewBackground(glow: .onboarding))

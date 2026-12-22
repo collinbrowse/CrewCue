@@ -3,19 +3,6 @@ import StoreKit
 import UIKit
 import CrewCueClientCore
 
-/// The web checkout seam: the App Store storefront, the Stripe page to pay on, and Safari.
-/// `RaceCheckout` decides when to use it (client-core `PurchaseRoute`).
-@MainActor
-protocol WebCheckoutOpener: AnyObject {
-    /// Debug builds: the route `?route=web|store` forces. Nil leaves it to `PurchaseRoute.decide`.
-    var forcedRoute: PurchaseRoute? { get }
-    /// StoreKit's `Storefront.countryCode` (`USA`), or nil when the App Store doesn't say.
-    func storefrontCountryCode() async -> String?
-    func start(product: BillingProduct, roomId: String) async -> WebCheckoutStart
-    /// Opens the page in the browser, never inside the app (App Review guideline 3.1.1).
-    func open(_ visit: WebCheckoutVisit) async -> Bool
-}
-
 @MainActor
 enum WebCheckouts {
     static func make(client: AppClient, fakeStore: FakeStoreOptions) -> WebCheckoutOpener {

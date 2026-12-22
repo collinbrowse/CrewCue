@@ -314,6 +314,11 @@ struct CrewUpgradeView: View {
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(CrewBackground())
+        .refreshable {
+            if fixture == nil {
+                await model?.activate(roomId: roomId, role: role)
+            }
+        }
         .barClose(identifier: "crewcue.billing-upgrade.close", action: onBack)
         .task(id: "\(roomId ?? "")|\(role ?? "")") {
             if fixture == nil {

@@ -179,8 +179,9 @@ final class FullWidthRowsTests: XCTestCase {
     /// The paywall's options run to both edges below the column. Scrolled up, the first option
     /// sits beside the column and narrows to keep clear of it, while the rows
     /// below still run to both edges; back at the top it runs to both edges again.
+    /// The largest standard text size makes the page taller than any iPhone, so it scrolls.
     func testThePaywallsRowsFollowTheColumnAsTheyScroll() {
-        let app = launchReplay()
+        let app = launchReplay(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
         let occlusions = occlusions(app)
         element(app, "crewcue.onboarding-race-preview.skip").tap()
         XCTAssertTrue(element(app, "crewcue.onboarding-paywall").waitForExistence(timeout: 10), "paywall missing")

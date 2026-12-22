@@ -13,6 +13,7 @@
 		A1000000000000000000001C /* RevenueCat in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000001D /* RevenueCat */; };
 		A100000000000000000000C0 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000C1 /* Sentry */; };
 		A10000000000000000000063 /* deeplinks.json in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000062 /* deeplinks.json */; };
+		A100000000000000000000D1 /* CrewCueClientCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000011 /* CrewCueClientCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -44,8 +45,11 @@
 		A10000000000000000000072 /* Exceptions for "CrewCue" folder in "CrewCueTests" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				App/AppClient.swift,
+				App/PurchaseSeams.swift,
 				Design/CoachMarkLayout.swift,
 				Design/OcclusionLayout.swift,
+				Screens/Billing/RaceCheckout.swift,
 				Screens/Map/GlideLayout.swift,
 			);
 			target = A10000000000000000000073 /* CrewCueTests */;
@@ -98,6 +102,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A100000000000000000000D1 /* CrewCueClientCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -201,6 +206,9 @@
 				A10000000000000000000071 /* CrewCueTests */,
 			);
 			name = CrewCueTests;
+			packageProductDependencies = (
+				A10000000000000000000011 /* CrewCueClientCore */,
+			);
 			productName = CrewCueTests;
 			productReference = A10000000000000000000070 /* CrewCueTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";

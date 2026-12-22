@@ -276,8 +276,17 @@ private func json(status: Int, _ body: String) -> HTTPResponse {
     #expect(!visit.canReopen(roomId: "room-1", product: .racePass, now: expires.addingTimeInterval(60)))
     #expect(!visit.canReopen(roomId: "room-1", product: .racePassFullCrew, now: expires.addingTimeInterval(-600)))
     #expect(!visit.canReopen(roomId: "room-2", product: .racePass, now: expires.addingTimeInterval(-600)))
+    #expect(visit.isOpen(now: expires.addingTimeInterval(-60)))
+    #expect(!visit.isOpen(now: expires))
+    #expect(try JSONDecoder().decode(WebCheckoutVisit.self, from: JSONEncoder().encode(visit)) == visit)
     let unreadable = WebCheckoutVisit(roomId: "room-1", product: .racePass, session: WebCheckoutSession(url: session.url, expiresAt: "soon"))
     #expect(!unreadable.canReopen(roomId: "room-1", product: .racePass, now: expires.addingTimeInterval(-600)))
+}
+
+@Test func anyPaidPassEndsAPassPurchaseButNotAnUpgrade() throws {
+    let session = WebCheckoutSession(url: try #require(URL(string: "https://checkout.stripe.com/c/pay/cs_1")), expiresAt: "2026-12-22T12:31:00.000Z")
+    #expect(WebCheckoutVisit(roomId: "room-1", product: .racePassFullCrew, session: session).settledBy == .racePass)
+    #expect(WebCheckoutVisit(roomId: "room-1", product: .crewUpgrade, session: session).settledBy == .crewUpgrade)
 }
 
 @Test func theWebCheckoutScreenShowsTheChecklistCopy() {

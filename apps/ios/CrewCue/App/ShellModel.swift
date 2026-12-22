@@ -135,6 +135,11 @@ final class ShellModel {
         }
         self.racePreview = RacePreviewModel(client: client)
         self.tour = OnboardingTourModel(clock: client.graph.clock)
+        let reload: () -> Void = { [weak self] in
+            Task { await self?.loadRaces() }
+        }
+        billingModel.onWebUnlock(reload)
+        upgradeModel.onWebUnlock(reload)
         self.activityImportModel.canRecalculate = { [weak self] in
             self?.recalculableOwnRace != nil
         }
@@ -629,7 +634,7 @@ final class ShellModel {
         }
         // Back from web checkout, in every build: the screen that is waiting stays where it is.
         if let link = WebCheckoutReturnLink.parse(url) {
-            receiveWebCheckoutReturn(url, link: link)
+            receiveWebCheckoutReturn(link)
             return
         }
         guard url.scheme?.caseInsensitiveCompare("crewcue") == .orderedSame else { return }
@@ -661,12 +666,13 @@ final class ShellModel {
         }
     }
 
-    /// Stripe's return link. The paywall waiting on that race takes it. With none waiting (the
-    /// app was closed while the buyer was in Safari) the race list is read again, because the
-    /// server decides what is paid; a link for any other race does nothing.
-    private func receiveWebCheckoutReturn(_ url: URL, link: WebCheckoutReturn) {
-        if billingModel.receiveWebReturn(url) || upgradeModel.receiveWebReturn(url) { return }
-        guard isSignedIn, link.roomId == signedInRoomId else { return }
+    /// Stripe's return link. The checkout that opened the page takes it, on screen or not. The
+    /// race list is read again as well: the server decides what is paid, and after a relaunch no
+    /// paywall may be open. A link for any other race does nothing.
+    private func receiveWebCheckoutReturn(_ link: WebCheckoutReturn) {
+        let forPass = billingModel.receiveWebReturn(link)
+        let forUpgrade = upgradeModel.receiveWebReturn(link)
+        guard isSignedIn, forPass || forUpgrade || link.roomId == signedInRoomId else { return }
         Task { await loadRaces() }
     }
 

@@ -5,6 +5,9 @@ import CrewCueClientCore
 /// Buying one product for one race, by the one route this phone offers: Stripe in Safari when
 /// client-core `PurchaseRoute` says web, the App Store otherwise. The Race Pass paywalls and the
 /// Full Crew upgrade each own one. Only the server's billing read unlocks the race.
+///
+/// Nothing here may lead to a second charge, so what is already paid or payable is kept per race,
+/// not per screen: `unconfirmed` survives a race switch and `visits` a relaunch.
 @MainActor
 @Observable
 final class RaceCheckout {
@@ -20,35 +23,61 @@ final class RaceCheckout {
     private(set) var status = ""
     private(set) var working = false
     private(set) var roomId: String?
-    /// The payment went through but the server hasn't unlocked the race yet. Buying again would
-    /// charge twice, so the button stays off until a refresh.
-    private(set) var pending = false
+
+    /// This race's payment went through but the server hasn't unlocked it yet. Buying again would
+    /// charge twice, so the button stays off until a read shows it unlocked.
+    var pending: Bool { roomId.map { unconfirmed[$0] != nil } ?? false }
+
+    /// Runs when a return from Safari unlocked a race: the tabs behind the paywall are stale.
+    @ObservationIgnored var onWebUnlock: () -> Void = {}
 
     private var storefront: String?
     /// The API turned web checkout off after this billing was read.
     private var webTurnedOff = false
-    /// What was bought and not unlocked yet: Safari is open, or the webhook is late.
-    private var awaiting: BillingProduct?
-    private var visit: WebCheckoutVisit?
+    /// Paid (the store or the return link said so) and not yet unlocked, by race.
+    private var unconfirmed: [String: BillingProduct] = [:]
+    /// Checkout pages this phone opened, by race, until they are settled or expire.
+    private var visits: [String: WebCheckoutVisit]
+    /// A return that arrived while something else was running.
+    private var heldReturn: WebCheckoutReturn?
+    private var heldForeground = false
     private var loads = 0
+    /// The operation that owns `working`. A race switch disowns it.
+    private var operation = 0
     /// Bumped by whatever supersedes a check still reading the billing.
     private var checks = 0
 
     private let client: AppClient
     private let purchaser: StorePurchaser
     private let web: WebCheckoutOpener
+    private let poll: EntitlementPollPolicy
+    private let defaults: UserDefaults
+    private let visitsKey: String
     /// The status line when nothing is being bought.
     private let resting: (RoomBillingState) -> String
 
     /// Back from Safari with no return link: Stripe's webhook is usually seconds behind.
     private static let foregroundReads = 5
-    private static let foregroundInterval: Duration = .seconds(3)
+    private static let foregroundSeconds: Double = 3
 
-    init(client: AppClient, purchaser: StorePurchaser, web: WebCheckoutOpener, resting: @escaping (RoomBillingState) -> String) {
+    init(
+        name: String,
+        client: AppClient,
+        purchaser: StorePurchaser,
+        web: WebCheckoutOpener,
+        poll: EntitlementPollPolicy = EntitlementPollPolicy(),
+        defaults: UserDefaults = .standard,
+        resting: @escaping (RoomBillingState) -> String
+    ) {
         self.client = client
         self.purchaser = purchaser
         self.web = web
+        self.poll = poll
+        self.defaults = defaults
         self.resting = resting
+        visitsKey = "webCheckoutVisits.\(name)"
+        visits = defaults.data(forKey: visitsKey)
+            .flatMap { try? JSONDecoder().decode([String: WebCheckoutVisit].self, from: $0) } ?? [:]
     }
 
     func route(for product: BillingProduct) -> PurchaseRoute {
@@ -65,10 +94,13 @@ final class RaceCheckout {
         let ticket = loads
         let trimmed = requested?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if trimmed != roomId {
-            // A purchase still running belongs to the old race; `apply` drops its result.
-            forgetPurchase()
-            billing = nil
+            // A purchase still running belongs to the old race and finishes there.
+            operation += 1
+            checks += 1
             working = false
+            heldForeground = false
+            billing = nil
+            status = ""
         }
         guard !trimmed.isEmpty else {
             roomId = nil
@@ -85,24 +117,84 @@ final class RaceCheckout {
             storefront = country
             webTurnedOff = false
             show(state)
+            if waitingFor(trimmed) != nil {
+                Task { await appBecameActive() }
+            }
             return .loaded
         } catch {
             guard ticket == loads, !working else { return .skipped }
             let offline = BillingErrors.userFacing(error) == BillingErrors.offline
-            status = offline ? BillingErrors.offline.message : StorePurchasers.purchaseFailedMessage
+            status = offline ? BillingErrors.offline.message : BillingErrors.purchaseFailedMessage
             return .failed(offline: offline)
         }
     }
 
-    /// A fresh billing read. A race still waiting on Safari keeps saying so.
+    /// A fresh billing read for the race on screen. One still waiting for its payment says so.
     private func show(_ state: RoomBillingState) {
         billing = state
-        pending = false
-        if let product = awaiting, visit != nil, !state.satisfies(product) {
-            status = PurchasePhase.awaitingWeb(product).message
+        settle(state)
+        if let product = unconfirmed[state.roomId] {
+            status = PurchasePhase.pending(product).message
+        } else if let visit = openVisit(state.roomId), !visit.cancelled {
+            status = PurchasePhase.awaitingWeb(visit.product).message
         } else {
-            awaiting = nil
             status = resting(state)
+        }
+    }
+
+    /// Forgets what this read shows as paid.
+    private func settle(_ state: RoomBillingState) {
+        if let product = unconfirmed[state.roomId], state.satisfies(product) {
+            unconfirmed[state.roomId] = nil
+        }
+        if let visit = visits[state.roomId], state.satisfies(visit.settledBy) {
+            setVisit(nil, roomId: state.roomId)
+        }
+    }
+
+    /// What a billing read must include for this race to stop waiting; nil when it isn't.
+    private func waitingFor(_ roomId: String) -> BillingProduct? {
+        if let product = unconfirmed[roomId] { return product }
+        guard let visit = openVisit(roomId), !visit.cancelled else { return nil }
+        return visit.settledBy
+    }
+
+    private func openVisit(_ roomId: String) -> WebCheckoutVisit? {
+        guard let visit = visits[roomId], visit.isOpen(now: client.graph.clock.now()) else { return nil }
+        return visit
+    }
+
+    private func setVisit(_ visit: WebCheckoutVisit?, roomId: String) {
+        let now = client.graph.clock.now()
+        visits[roomId] = visit
+        visits = visits.filter { $0.value.isOpen(now: now) }
+        if visits.isEmpty {
+            defaults.removeObject(forKey: visitsKey)
+        } else if let data = try? JSONEncoder().encode(visits) {
+            defaults.set(data, forKey: visitsKey)
+        }
+    }
+
+    // MARK: One operation at a time
+
+    private func begin() -> Int {
+        operation += 1
+        checks += 1
+        working = true
+        return operation
+    }
+
+    private func end(_ ticket: Int) {
+        guard ticket == operation else { return }
+        working = false
+        let held = heldReturn
+        let foreground = heldForeground
+        heldReturn = nil
+        heldForeground = false
+        if let held {
+            Task { await returned(held) }
+        } else if foreground {
+            Task { await appBecameActive() }
         }
     }
 
@@ -110,163 +202,167 @@ final class RaceCheckout {
 
     func buy(_ product: BillingProduct) async {
         guard let roomId, !working, !pending else { return }
-        working = true
-        checks += 1
-        defer { working = false }
-        if route(for: product) == .web, await payOnWeb(product, roomId: roomId) {
+        let ticket = begin()
+        defer { end(ticket) }
+        if route(for: product) == .web, await payOnWeb(product, roomId: roomId, ticket: ticket) {
             return
         }
         status = PurchasePhase.purchasing(product).message
         let store = await purchaser.purchase(product: product, roomId: roomId)
-        if store == .purchased, self.roomId == roomId {
-            status = PurchasePhase.confirming(product).message
+        if store == .purchased {
+            unconfirmed[roomId] = product
+            if self.roomId == roomId { status = PurchasePhase.confirming(product).message }
         }
-        apply(await BillingFlow.complete(graph: client.graph, roomId: roomId, product: product, store: store), roomId: roomId, product: product)
+        apply(await BillingFlow.complete(graph: client.graph, roomId: roomId, product: product, store: store, poll: poll), roomId: roomId)
     }
 
-    /// Apple's offer code sheet. The caller words its result.
-    func redeem() async -> StorePurchaseResult? {
-        guard let roomId, !working else { return nil }
-        working = true
-        checks += 1
-        defer { working = false }
-        let store = await purchaser.presentRedeemSheet(roomId: roomId)
-        return store
-    }
-
-    /// After a redeemed code: wait for the server.
-    func confirmRedeemed(_ product: BillingProduct) async {
+    /// Apple's offer code sheet, then the wait for the server. `onResult` words the sheet's
+    /// answer. A closed sheet doesn't prove a code was redeemed, so buying stays possible.
+    func redeem(_ product: BillingProduct, onResult: (StorePurchaseResult) -> Void) async {
         guard let roomId, !working else { return }
-        working = true
-        checks += 1
-        defer { working = false }
+        let ticket = begin()
+        defer { end(ticket) }
+        let store = await purchaser.presentRedeemSheet(roomId: roomId)
+        guard self.roomId == roomId else { return }
+        onResult(store)
+        guard store == .purchased else { return }
         status = PurchasePhase.confirming(product).message
-        apply(await BillingFlow.awaitUnlock(graph: client.graph, roomId: roomId, product: product), roomId: roomId, product: product)
+        apply(await BillingFlow.awaitUnlock(graph: client.graph, roomId: roomId, product: product, poll: poll), roomId: roomId)
     }
 
     /// False when web checkout was turned off meanwhile: buy through the store instead.
-    private func payOnWeb(_ product: BillingProduct, roomId: String) async -> Bool {
-        if let visit, visit.canReopen(roomId: roomId, product: product, now: client.graph.clock.now()) {
-            // The page may already be paid: look before sending anyone back to it.
-            let phase = await BillingFlow.webReturn(graph: client.graph, roomId: roomId, product: product, result: nil)
+    private func payOnWeb(_ product: BillingProduct, roomId: String, ticket: Int) async -> Bool {
+        if let visit = openVisit(roomId) {
+            // A page opened earlier, for this plan or the other, may already be paid.
+            let phase = await BillingFlow.webReturn(graph: client.graph, roomId: roomId, product: visit.settledBy, result: nil)
+            guard ticket == operation else { return true }
             if case .unlocked = phase {
-                apply(phase, roomId: roomId, product: product)
-            } else {
-                await open(visit)
+                apply(phase, roomId: roomId)
+                return true
             }
-            return true
+            if visit.canReopen(roomId: roomId, product: product, now: client.graph.clock.now()) {
+                await open(visit, ticket: ticket)
+                return true
+            }
         }
-        switch await web.start(product: product, roomId: roomId) {
+        let start = await web.start(product: product, roomId: roomId)
+        guard ticket == operation else { return true }
+        switch start {
         case .open(let session):
-            await open(WebCheckoutVisit(roomId: roomId, product: product, session: session))
+            await open(WebCheckoutVisit(roomId: roomId, product: product, session: session), ticket: ticket)
         case .useStore:
-            guard self.roomId == roomId else { return true }
             webTurnedOff = true
             return false
         case .failed(let error):
-            guard self.roomId == roomId else { return true }
             status = error.message
             if error == WebCheckoutErrors.alreadyCovered,
                let state = try? await RaceDayAPI.billing(graph: client.graph, roomId: roomId),
-               self.roomId == roomId {
+               ticket == operation {
                 billing = state
+                settle(state)
                 if state.satisfies(product) { status = resting(state) }
             }
         }
         return true
     }
 
-    private func open(_ next: WebCheckoutVisit) async {
-        guard roomId == next.roomId else { return }
+    private func open(_ visit: WebCheckoutVisit, ticket: Int) async {
+        var next = visit
+        next.cancelled = false
         // Waiting before Safari opens: the app can be back before `open` returns.
-        visit = next
-        awaiting = next.product
+        setVisit(next, roomId: next.roomId)
         status = PurchasePhase.awaitingWeb(next.product).message
-        if await web.open(next) == false, visit == next {
-            awaiting = nil
-            status = BillingErrors.purchaseFailedMessage
+        if await web.open(next) == false {
+            setVisit(nil, roomId: next.roomId)
+            if ticket == operation { status = BillingErrors.purchaseFailedMessage }
         }
     }
 
-    private func apply(_ phase: PurchasePhase, roomId: String, product: BillingProduct) {
-        // Signed out, or switched race, while it ran.
+    /// The end of a purchase. For a race no longer on screen only the bookkeeping counts.
+    private func apply(_ phase: PurchasePhase, roomId: String) {
+        if case .unlocked(let state) = phase { settle(state) }
         guard self.roomId == roomId else { return }
         status = phase.message
-        switch phase {
-        case .unlocked(let state):
-            billing = state
-            pending = false
-            awaiting = nil
-            visit = nil
-        case .pending:
-            pending = true
-            awaiting = product
-        default:
-            break
-        }
+        if case .unlocked(let state) = phase { billing = state }
     }
 
     // MARK: Back from Safari
 
-    /// The return link. True when it was for the race this is waiting on.
-    func receive(_ url: URL) -> Bool {
-        guard let roomId, let visit, awaiting != nil, visit.roomId == roomId,
-              let link = WebCheckoutReturnLink.parse(url, awaitingRoomId: roomId) else { return false }
-        guard !working else { return true }
-        Task { await returned(link.result, visit: visit) }
+    /// The return link. True when this phone opened a checkout page for that race: any site can
+    /// open `crewcue://paid/<id>`, and a link for another race does nothing.
+    func receive(_ link: WebCheckoutReturn) -> Bool {
+        guard let visit = openVisit(link.roomId) else { return false }
+        if link.result == .paid {
+            unconfirmed[link.roomId] = visit.settledBy
+        }
+        // Another race on screen, or none yet (a cold launch): `load` picks it up.
+        guard roomId == link.roomId else { return true }
+        if working {
+            heldReturn = link
+        } else {
+            Task { await returned(link) }
+        }
         return true
     }
 
-    private func returned(_ result: WebCheckoutResult, visit: WebCheckoutVisit) async {
-        guard !working, roomId == visit.roomId else { return }
-        working = true
-        checks += 1
-        defer { working = false }
-        if result == .paid {
+    private func returned(_ link: WebCheckoutReturn) async {
+        guard !working, roomId == link.roomId, let visit = visits[link.roomId] else { return }
+        // A stale cancel link after the paid one.
+        if link.result == .cancelled, pending { return }
+        let ticket = begin()
+        defer { end(ticket) }
+        if link.result == .paid {
             status = PurchasePhase.confirming(visit.product).message
+        } else {
+            var stopped = visit
+            stopped.cancelled = true
+            setVisit(stopped, roomId: link.roomId)
         }
-        let phase = await BillingFlow.webReturn(graph: client.graph, roomId: visit.roomId, product: visit.product, result: result)
-        if phase == .cancelled, roomId == visit.roomId {
-            awaiting = nil
-        }
-        apply(phase, roomId: visit.roomId, product: visit.product)
+        let phase = await BillingFlow.webReturn(graph: client.graph, roomId: link.roomId, product: visit.settledBy, result: link.result, poll: poll)
+        apply(phase, roomId: link.roomId)
+        if case .unlocked = phase { onWebUnlock() }
     }
 
     /// The app is in front again, with or without a return link. Says nothing new unless the
     /// race unlocked: the buyer may still be paying.
     func appBecameActive() async {
-        guard let roomId, let product = awaiting, !working else { return }
+        guard let roomId, let product = waitingFor(roomId) else { return }
+        guard !working else {
+            heldForeground = true
+            return
+        }
         checks += 1
         let ticket = checks
         for read in 0..<Self.foregroundReads {
             if read > 0 {
-                try? await Task.sleep(for: Self.foregroundInterval)
+                await poll.sleep(Self.foregroundSeconds)
                 guard ticket == checks else { return }
             }
             let phase = await BillingFlow.webReturn(graph: client.graph, roomId: roomId, product: product, result: nil)
             guard ticket == checks else { return }
             if case .unlocked = phase {
-                apply(phase, roomId: roomId, product: product)
+                apply(phase, roomId: roomId)
+                onWebUnlock()
                 return
             }
         }
     }
 
+    /// Signed out.
     func clear() {
         loads += 1
-        forgetPurchase()
+        operation += 1
+        checks += 1
+        unconfirmed = [:]
+        visits = [:]
+        defaults.removeObject(forKey: visitsKey)
+        heldReturn = nil
+        heldForeground = false
         billing = nil
         status = ""
         working = false
         roomId = nil
         storefront = nil
         webTurnedOff = false
-    }
-
-    private func forgetPurchase() {
-        checks += 1
-        awaiting = nil
-        visit = nil
-        pending = false
     }
 }

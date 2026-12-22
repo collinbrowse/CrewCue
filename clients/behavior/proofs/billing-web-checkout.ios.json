@@ -1,0 +1,18 @@
+{
+  "id": "billing-web-checkout",
+  "platform": "ios",
+  "entry": "crewcue://dev/billing-web-checkout",
+  "device": "iPhone-18-Pro / iOS-27-2 simulator (CrewCue runner-crew-onboarding-c79de4, C0386304), Debug build. iPhone Duo simulator, iOS 27.2, on both displays.",
+  "date": "2026-12-22",
+  "commit": "e491854e",
+  "session": "Dev session (HS256 dev JWT) against the local memory API. Runs with no ?return= used a local stand-in in front of that API which answers webCheckout.available true and a checkout.stripe.com page, so no Stripe payment was made.",
+  "action": "With nothing forced, the simulator's US storefront chose the web route. Confirm Purchase opened checkout.stripe.com in Safari. Back in the app with no link it kept waiting; after the race was paid (dev purchase route) the next return unlocked it. With ?route=web&return=paid&webhookDelay=4 the crewcue://paid link came back through onOpenURL, showed 'Payment received. Unlocking your race.' and unlocked. With web checkout off on the API, the tap went straight to the (fake) store and unlocked. A simulator with no storefront showed the store button, without the symbol.",
+  "checked": {
+    "Success": "'Unlocked: you plus 1 crew member.' with Open race, after the late fake webhook and after coming back with no link.",
+    "Empty": "'Finish paying in Safari. Your race unlocks when you're back.' after Safari opened and on return before payment.",
+    "Error": "Stand-in answered 409 product_not_offered: 'This race already has that. Pull to refresh.' ?return=cancelled: 'Purchase cancelled.' with the button usable again.",
+    "Offline": "API unreachable: 'Offline. Purchases need the network.' with the plans, Confirm Purchase and Redeem code disabled.",
+    "Accessibility labels": "crewcue.billing-web-checkout (DeeplinkSmokeTests). buy-pass, buy-full-crew, confirm and status are set in BillingPurchaseView."
+  },
+  "screenshots": "Not committed."
+}

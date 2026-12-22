@@ -27,7 +27,7 @@ final class BillingPurchaseModel {
 
     init(client: AppClient, purchaser: StorePurchaser, web: WebCheckoutOpener) {
         self.purchaser = purchaser
-        checkout = RaceCheckout(client: client, purchaser: purchaser, web: web, resting: { $0.paywallStatus })
+        checkout = RaceCheckout(name: "race-pass", client: client, purchaser: purchaser, web: web, resting: { $0.paywallStatus })
     }
 
     var billing: RoomBillingState? { checkout.billing }
@@ -77,20 +77,22 @@ final class BillingPurchaseModel {
     }
 
     func redeem() async {
-        switch await checkout.redeem() {
-        case .purchased:
-            redeemStatus = BillingRedeemCopy.success
-            await checkout.confirmRedeemed(.racePass)
-        case .cancelled:
-            redeemStatus = BillingRedeemCopy.empty
-        case .failed(_, let offline):
-            redeemStatus = offline ? BillingRedeemCopy.offline : BillingRedeemCopy.error
-        case nil:
-            break
+        await checkout.redeem(.racePass) { result in
+            switch result {
+            case .purchased:
+                redeemStatus = BillingRedeemCopy.success
+            case .cancelled:
+                redeemStatus = BillingRedeemCopy.empty
+            case .failed(_, let offline):
+                redeemStatus = offline ? BillingRedeemCopy.offline : BillingRedeemCopy.error
+            }
         }
     }
 
-    func receiveWebReturn(_ url: URL) -> Bool { checkout.receive(url) }
+    /// Runs when a return from Safari unlocked the race.
+    func onWebUnlock(_ action: @escaping () -> Void) { checkout.onWebUnlock = action }
+
+    func receiveWebReturn(_ link: WebCheckoutReturn) -> Bool { checkout.receive(link) }
 
     func appBecameActive() async { await checkout.appBecameActive() }
 
@@ -119,7 +121,7 @@ final class CrewUpgradeModel {
 
     init(client: AppClient, purchaser: StorePurchaser, web: WebCheckoutOpener) {
         self.purchaser = purchaser
-        checkout = RaceCheckout(client: client, purchaser: purchaser, web: web, resting: { $0.summary })
+        checkout = RaceCheckout(name: "crew-upgrade", client: client, purchaser: purchaser, web: web, resting: { $0.summary })
     }
 
     var billing: RoomBillingState? { checkout.billing }
@@ -160,7 +162,10 @@ final class CrewUpgradeModel {
         await checkout.buy(Self.product)
     }
 
-    func receiveWebReturn(_ url: URL) -> Bool { checkout.receive(url) }
+    /// Runs when a return from Safari unlocked the race.
+    func onWebUnlock(_ action: @escaping () -> Void) { checkout.onWebUnlock = action }
+
+    func receiveWebReturn(_ link: WebCheckoutReturn) -> Bool { checkout.receive(link) }
 
     func appBecameActive() async { await checkout.appBecameActive() }
 

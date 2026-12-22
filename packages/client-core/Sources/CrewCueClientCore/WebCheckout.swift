@@ -47,7 +47,7 @@ public enum PurchaseButton {
 }
 
 /// `POST /race-rooms/:roomId/billing/web-checkout`: the Stripe page to open.
-public struct WebCheckoutSession: Equatable, Sendable {
+public struct WebCheckoutSession: Equatable, Sendable, Codable {
     public var url: URL
     public var expiresAt: String
 
@@ -69,15 +69,29 @@ public struct WebCheckoutSession: Equatable, Sendable {
 
 /// A checkout page this phone opened for one race and product. Kept so that tapping Confirm
 /// Purchase again reopens the same page: a second page for the same purchase could be paid too.
-public struct WebCheckoutVisit: Equatable, Sendable {
+public struct WebCheckoutVisit: Equatable, Sendable, Codable {
     public var roomId: String
     public var product: BillingProduct
     public var session: WebCheckoutSession
+    /// The buyer came back through Stripe's cancel link. The page can still be paid.
+    public var cancelled = false
 
     public init(roomId: String, product: BillingProduct, session: WebCheckoutSession) {
         self.roomId = roomId
         self.product = product
         self.session = session
+    }
+
+    /// Whether the page can still be paid.
+    public func isOpen(now: Date) -> Bool {
+        guard let expires = ScheduleFormat.parseISO8601(session.expiresAt) else { return false }
+        return expires > now
+    }
+
+    /// What a billing read must include for this visit to be over. Any paid pass ends a pass
+    /// purchase: the buyer may have paid an earlier page for the other plan.
+    public var settledBy: BillingProduct {
+        product == .crewUpgrade ? .crewUpgrade : .racePass
     }
 
     /// Too close to Stripe's expiry to send someone back to type a card number.
