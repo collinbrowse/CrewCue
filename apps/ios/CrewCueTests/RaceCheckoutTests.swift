@@ -9,13 +9,15 @@ final class RaceCheckoutTests: XCTestCase {
     private var api: FakeBillingAPI!
     private var store: FakeStore!
     private var web: FakeWeb!
+    private var clock: FakeClock!
     private var defaults: UserDefaults!
     private var suite = ""
 
     override func setUp() async throws {
         api = FakeBillingAPI()
         store = FakeStore()
-        web = FakeWeb()
+        clock = FakeClock()
+        web = FakeWeb(clock: clock)
         suite = "RaceCheckoutTests.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)
     }
@@ -27,7 +29,7 @@ final class RaceCheckoutTests: XCTestCase {
     private func make() -> RaceCheckout {
         let graph = ClientGraph(
             transport: api,
-            clock: SystemClock(),
+            clock: clock,
             logger: QuietLogger(),
             baseURL: URL(string: "https://api.test"),
             tokenProvider: StaticTokenProvider(token: "token")
@@ -187,11 +189,79 @@ final class RaceCheckoutTests: XCTestCase {
         XCTAssertEqual(checkout.billing?.isPaid, true)
     }
 
+    func testGoingBackToARaceWhoseStoreSheetIsStillOpenCantBuyItAgain() async {
+        web.country = "CAN"
+        store.holds = true
+        let checkout = await loaded()
+        let first = Task { await checkout.buy(.racePass) }
+        await until("a in the store") { store.waiting.count == 1 }
+        _ = await checkout.load(roomId: "b", noRaceStatus: "")
+        XCTAssertFalse(checkout.pending)
+        _ = await checkout.load(roomId: "a", noRaceStatus: "")
+        XCTAssertTrue(checkout.pending)
+        await checkout.buy(.racePass)
+        XCTAssertEqual(store.bought, ["a race_pass"])
+        store.finish(0)
+        await first.value
+        XCTAssertTrue(checkout.pending, "paid, not unlocked yet")
+    }
+
+    func testAStorePurchaseAnsweredAfterSignOutIsNotTheNextAccounts() async {
+        web.country = "CAN"
+        store.holds = true
+        let checkout = await loaded()
+        let first = Task { await checkout.buy(.racePass) }
+        await until("in the store") { store.waiting.count == 1 }
+        checkout.clear()
+        store.finish(0)
+        await first.value
+        _ = await checkout.load(roomId: "a", noRaceStatus: "")
+        XCTAssertFalse(checkout.pending)
+    }
+
+    func testReturningAfterThePageExpiredStillUnlocks() async {
+        let checkout = await loaded()
+        await checkout.buy(.racePass)
+        api.pay("a")
+        clock.advance(3 * 3600)
+        await checkout.appBecameActive()
+        XCTAssertEqual(checkout.billing?.isPaid, true)
+    }
+
+    func testAStalePaidLinkStopsBlockingOnceThePaymentIsOverdue() async {
+        let checkout = await loaded()
+        await checkout.buy(.racePass)
+        XCTAssertTrue(checkout.receive(WebCheckoutReturn(roomId: "a", result: .paid)))
+        await until("read") { !checkout.working && checkout.status == PurchasePhase.pending(.racePass).message }
+        _ = await checkout.load(roomId: "a", noRaceStatus: "")
+        XCTAssertTrue(checkout.pending, "the webhook may still be on its way")
+        clock.advance(2 * 3600)
+        _ = await checkout.load(roomId: "a", noRaceStatus: "")
+        XCTAssertFalse(checkout.pending)
+    }
+
+    func testAnUnconfirmedStorePaymentNeverGoesOverdue() async {
+        web.country = "CAN"
+        let checkout = await loaded()
+        await checkout.buy(.racePass)
+        clock.advance(48 * 3600)
+        _ = await checkout.load(roomId: "a", noRaceStatus: "")
+        XCTAssertTrue(checkout.pending)
+    }
+
     func testAClosedRedeemSheetDoesNotBlockBuying() async {
         let checkout = await loaded()
         await checkout.redeem(.racePass) { _ in }
         XCTAssertFalse(checkout.pending)
     }
+}
+
+private final class FakeClock: Clock, @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = Date(timeIntervalSince1970: 1_797_940_800)
+
+    func now() -> Date { lock.withLock { time } }
+    func advance(_ seconds: Double) { lock.withLock { time += seconds } }
 }
 
 private struct QuietLogger: Logger {
@@ -240,6 +310,10 @@ private final class FakeWeb: WebCheckoutOpener {
     var started = 0
     var opened: [WebCheckoutVisit] = []
     var onOpen: () -> Void = {}
+    private let clock: FakeClock
+
+    init(clock: FakeClock) { self.clock = clock }
+
     var forcedRoute: PurchaseRoute? { nil }
 
     func storefrontCountryCode() async -> String? { country }
@@ -247,7 +321,7 @@ private final class FakeWeb: WebCheckoutOpener {
     func start(product: BillingProduct, roomId: String) async -> WebCheckoutStart {
         started += 1
         let page = URL(string: "https://checkout.stripe.com/c/pay/\(started)")!
-        return next ?? .open(WebCheckoutSession(url: page, expiresAt: Date().addingTimeInterval(1800).formatted(.iso8601)))
+        return next ?? .open(WebCheckoutSession(url: page, expiresAt: clock.now().addingTimeInterval(1800).formatted(.iso8601)))
     }
 
     func open(_ visit: WebCheckoutVisit) async -> Bool {

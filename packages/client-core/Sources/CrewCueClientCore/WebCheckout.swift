@@ -88,6 +88,23 @@ public struct WebCheckoutVisit: Equatable, Sendable, Codable {
         return expires > now
     }
 
+    /// How long after expiry a page still counts as this phone's: the buyer may have paid it in
+    /// time and only come back to the app hours later.
+    public static let rememberedSeconds: Double = 24 * 60 * 60
+    /// How long after expiry Stripe's webhook gets to report a payment.
+    public static let overdueSeconds: Double = 60 * 60
+
+    /// Whether a return to the app should still check this race.
+    public func isRemembered(now: Date) -> Bool {
+        isOpen(now: now.addingTimeInterval(-Self.rememberedSeconds))
+    }
+
+    /// Whether a payment would have reached the server by now. If a billing read still says
+    /// unpaid, the return link that claimed one was stale.
+    public func isOverdue(now: Date) -> Bool {
+        !isOpen(now: now.addingTimeInterval(-Self.overdueSeconds))
+    }
+
     /// What a billing read must include for this visit to be over. Any paid pass ends a pass
     /// purchase: the buyer may have paid an earlier page for the other plan.
     public var settledBy: BillingProduct {

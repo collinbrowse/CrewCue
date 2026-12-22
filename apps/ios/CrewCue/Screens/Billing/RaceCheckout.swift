@@ -19,14 +19,21 @@ final class RaceCheckout {
         case skipped
     }
 
+    private struct Unconfirmed {
+        var product: BillingProduct
+        /// Only a return link said so. A link can be stale, so this one is dropped once the
+        /// payment would have shown up (`WebCheckoutVisit.isOverdue`). A store payment never is.
+        var onWeb: Bool
+    }
+
     private(set) var billing: RoomBillingState?
     private(set) var status = ""
     private(set) var working = false
     private(set) var roomId: String?
 
-    /// This race's payment went through but the server hasn't unlocked it yet. Buying again would
-    /// charge twice, so the button stays off until a read shows it unlocked.
-    var pending: Bool { roomId.map { unconfirmed[$0] != nil } ?? false }
+    /// This race's payment went through but the server hasn't unlocked it yet, or its App Store
+    /// sheet is still open. Buying again could charge twice, so the button stays off.
+    var pending: Bool { roomId.map { unconfirmed[$0] != nil || inStore[$0] != nil } ?? false }
 
     /// Runs when a return from Safari unlocked a race: the tabs behind the paywall are stale.
     @ObservationIgnored var onWebUnlock: () -> Void = {}
@@ -34,9 +41,11 @@ final class RaceCheckout {
     private var storefront: String?
     /// The API turned web checkout off after this billing was read.
     private var webTurnedOff = false
-    /// Paid (the store or the return link said so) and not yet unlocked, by race.
-    private var unconfirmed: [String: BillingProduct] = [:]
-    /// Checkout pages this phone opened, by race, until they are settled or expire.
+    /// Paid and not yet unlocked, by race.
+    private var unconfirmed: [String: Unconfirmed] = [:]
+    /// Store purchases that haven't answered yet, by race. They outlive a race switch.
+    private var inStore: [String: BillingProduct] = [:]
+    /// Checkout pages this phone opened, by race, until they are settled or long expired.
     private var visits: [String: WebCheckoutVisit]
     /// A return that arrived while something else was running.
     private var heldReturn: WebCheckoutReturn?
@@ -44,6 +53,8 @@ final class RaceCheckout {
     private var loads = 0
     /// The operation that owns `working`. A race switch disowns it.
     private var operation = 0
+    /// Bumped by sign-out: a store sheet still open then belongs to the last account.
+    private var session = 0
     /// Bumped by whatever supersedes a check still reading the billing.
     private var checks = 0
 
@@ -133,9 +144,16 @@ final class RaceCheckout {
     private func show(_ state: RoomBillingState) {
         billing = state
         settle(state)
-        if let product = unconfirmed[state.roomId] {
-            status = PurchasePhase.pending(product).message
-        } else if let visit = openVisit(state.roomId), !visit.cancelled {
+        let now = client.graph.clock.now()
+        if let paid = unconfirmed[state.roomId], paid.onWeb,
+           visits[state.roomId].map({ $0.isOverdue(now: now) }) ?? true {
+            unconfirmed[state.roomId] = nil
+        }
+        if let paid = unconfirmed[state.roomId] {
+            status = PurchasePhase.pending(paid.product).message
+        } else if let product = inStore[state.roomId] {
+            status = PurchasePhase.purchasing(product).message
+        } else if let visit = visits[state.roomId], visit.isOpen(now: now), !visit.cancelled {
             status = PurchasePhase.awaitingWeb(visit.product).message
         } else {
             status = resting(state)
@@ -144,7 +162,7 @@ final class RaceCheckout {
 
     /// Forgets what this read shows as paid.
     private func settle(_ state: RoomBillingState) {
-        if let product = unconfirmed[state.roomId], state.satisfies(product) {
+        if let paid = unconfirmed[state.roomId], state.satisfies(paid.product) {
             unconfirmed[state.roomId] = nil
         }
         if let visit = visits[state.roomId], state.satisfies(visit.settledBy) {
@@ -154,20 +172,22 @@ final class RaceCheckout {
 
     /// What a billing read must include for this race to stop waiting; nil when it isn't.
     private func waitingFor(_ roomId: String) -> BillingProduct? {
-        if let product = unconfirmed[roomId] { return product }
-        guard let visit = openVisit(roomId), !visit.cancelled else { return nil }
+        if let paid = unconfirmed[roomId] { return paid.product }
+        guard let visit = recentVisit(roomId), !visit.cancelled else { return nil }
         return visit.settledBy
     }
 
-    private func openVisit(_ roomId: String) -> WebCheckoutVisit? {
-        guard let visit = visits[roomId], visit.isOpen(now: client.graph.clock.now()) else { return nil }
+    /// The page this phone last opened for the race, payable or not: the buyer may have paid it in
+    /// time and come back hours later.
+    private func recentVisit(_ roomId: String) -> WebCheckoutVisit? {
+        guard let visit = visits[roomId], visit.isRemembered(now: client.graph.clock.now()) else { return nil }
         return visit
     }
 
     private func setVisit(_ visit: WebCheckoutVisit?, roomId: String) {
         let now = client.graph.clock.now()
         visits[roomId] = visit
-        visits = visits.filter { $0.value.isOpen(now: now) }
+        visits = visits.filter { $0.value.isRemembered(now: now) }
         if visits.isEmpty {
             defaults.removeObject(forKey: visitsKey)
         } else if let data = try? JSONEncoder().encode(visits) {
@@ -208,9 +228,13 @@ final class RaceCheckout {
             return
         }
         status = PurchasePhase.purchasing(product).message
+        let account = session
+        inStore[roomId] = product
         let store = await purchaser.purchase(product: product, roomId: roomId)
+        guard account == session else { return }
+        inStore[roomId] = nil
         if store == .purchased {
-            unconfirmed[roomId] = product
+            unconfirmed[roomId] = Unconfirmed(product: product, onWeb: false)
             if self.roomId == roomId { status = PurchasePhase.confirming(product).message }
         }
         apply(await BillingFlow.complete(graph: client.graph, roomId: roomId, product: product, store: store, poll: poll), roomId: roomId)
@@ -232,7 +256,7 @@ final class RaceCheckout {
 
     /// False when web checkout was turned off meanwhile: buy through the store instead.
     private func payOnWeb(_ product: BillingProduct, roomId: String, ticket: Int) async -> Bool {
-        if let visit = openVisit(roomId) {
+        if let visit = recentVisit(roomId) {
             // A page opened earlier, for this plan or the other, may already be paid.
             let phase = await BillingFlow.webReturn(graph: client.graph, roomId: roomId, product: visit.settledBy, result: nil)
             guard ticket == operation else { return true }
@@ -291,9 +315,9 @@ final class RaceCheckout {
     /// The return link. True when this phone opened a checkout page for that race: any site can
     /// open `crewcue://paid/<id>`, and a link for another race does nothing.
     func receive(_ link: WebCheckoutReturn) -> Bool {
-        guard let visit = openVisit(link.roomId) else { return false }
+        guard let visit = recentVisit(link.roomId) else { return false }
         if link.result == .paid {
-            unconfirmed[link.roomId] = visit.settledBy
+            unconfirmed[link.roomId] = Unconfirmed(product: visit.settledBy, onWeb: true)
         }
         // Another race on screen, or none yet (a cold launch): `load` picks it up.
         guard roomId == link.roomId else { return true }
@@ -353,7 +377,9 @@ final class RaceCheckout {
         loads += 1
         operation += 1
         checks += 1
+        session += 1
         unconfirmed = [:]
+        inStore = [:]
         visits = [:]
         defaults.removeObject(forKey: visitsKey)
         heldReturn = nil
