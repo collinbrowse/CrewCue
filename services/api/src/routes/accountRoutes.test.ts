@@ -14,6 +14,7 @@ import { listChatPushDevicesForUsers } from "../lib/chatPersistence.js";
 import { getRoomPersistenceMode } from "../lib/roomPersistence.js";
 import { lineStringRouteOverlayForCheckpoints } from "../lib/testCourseRouteLayer.js";
 import { setStravaClientConfigForTests } from "./stravaRoutes.js";
+import { getRaceRoom, saveRaceRoom } from "./raceRooms.js";
 import { runInFreshProcess } from "../lib/testFreshProcess.js";
 import {
   deleteRoomRemovalsForRoom,
@@ -215,6 +216,46 @@ test("runner deletion closes owned room for crew, leaves other rooms and users i
     const replay = await app.inject({ method: "DELETE", url: "/me", headers: auth(runner) });
     assert.equal(replay.statusCode, 200);
     assert.deepEqual(replay.json(), { ...ZERO_RESULT, identityProvider: "not_applicable" });
+  });
+});
+
+test("deleting an account that a race only names as its athlete leaves that race to its crew", async () => {
+  await withApp(async ({ app, auth }) => {
+    const chief = uid("chief");
+    const crew = uid("crew");
+    const neverJoined = uid("never-joined");
+
+    // A crew chief's race, set up before #911 for a runner who never joined: the stored room
+    // still names that runner as `athleteId`, though they are not on the roster.
+    const created = await app.inject({
+      method: "POST",
+      url: "/race-rooms",
+      headers: auth(chief),
+      payload: { teamId: "team-1", name: "Set up for the runner", creatorRole: "crew_chief" }
+    });
+    assert.equal(created.statusCode, 201, created.body);
+    const room = created.json() as Room;
+    const paid = await app.inject({
+      method: "POST",
+      url: `/race-rooms/${room.id}/entitlement`,
+      headers: auth(chief),
+      payload: { status: "paid", crewTier: "unlimited" }
+    });
+    assert.equal(paid.statusCode, 200, paid.body);
+    await joinRoom(app, auth(crew), room);
+    const stored = await getRaceRoom(room.id);
+    assert.ok(stored);
+    await saveRaceRoom({ ...stored, athleteId: neverJoined });
+
+    const res = await app.inject({ method: "DELETE", url: "/me", headers: auth(neverJoined) });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.deepEqual(res.json(), { ...ZERO_RESULT, identityProvider: "not_applicable" });
+
+    // The chief still runs the race and the crew still sees it.
+    assert.equal((await app.inject({ method: "GET", url: `/race-rooms/${room.id}`, headers: auth(chief) })).statusCode, 200);
+    assert.equal((await app.inject({ method: "GET", url: `/race-rooms/${room.id}`, headers: auth(crew) })).statusCode, 200);
+    const crewRooms = ((await app.inject({ method: "GET", url: "/race-rooms/mine", headers: auth(crew) })).json() as { rooms: Room[] }).rooms;
+    assert.deepEqual(crewRooms.map((r) => r.id), [room.id]);
   });
 });
 
