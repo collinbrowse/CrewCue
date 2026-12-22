@@ -237,7 +237,9 @@ final class RaceCheckout {
             unconfirmed[roomId] = Unconfirmed(product: product, onWeb: false)
             if self.roomId == roomId { status = PurchasePhase.confirming(product).message }
         }
-        apply(await BillingFlow.complete(graph: client.graph, roomId: roomId, product: product, store: store, poll: poll), roomId: roomId)
+        let phase = await BillingFlow.complete(graph: client.graph, roomId: roomId, product: product, store: store, poll: poll)
+        guard account == session else { return }
+        apply(phase, roomId: roomId)
     }
 
     /// Apple's offer code sheet, then the wait for the server. `onResult` words the sheet's
@@ -316,7 +318,8 @@ final class RaceCheckout {
     /// open `crewcue://paid/<id>`, and a link for another race does nothing.
     func receive(_ link: WebCheckoutReturn) -> Bool {
         guard let visit = recentVisit(link.roomId) else { return false }
-        if link.result == .paid {
+        // A store payment outranks the link's claim: it never goes overdue.
+        if link.result == .paid, unconfirmed[link.roomId]?.onWeb != false {
             unconfirmed[link.roomId] = Unconfirmed(product: visit.settledBy, onWeb: true)
         }
         // Another race on screen, or none yet (a cold launch): `load` picks it up.

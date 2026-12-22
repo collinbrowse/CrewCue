@@ -41,6 +41,7 @@ object DevRoutes {
         "dev/loader" to "brand-loader",
         "dev/billing-purchase" to "billing-purchase",
         "dev/billing-upgrade" to "billing-upgrade",
+        "dev/billing-web-checkout" to "billing-web-checkout",
         "dev/billing-redeem" to "billing-redeem",
         "dev/onboarding-runner-setup" to "onboarding-runner-setup",
         "dev/onboarding-race-preview" to "onboarding-race-preview",

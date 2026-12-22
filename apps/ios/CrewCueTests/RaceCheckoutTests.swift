@@ -249,6 +249,21 @@ final class RaceCheckoutTests: XCTestCase {
         XCTAssertTrue(checkout.pending)
     }
 
+    func testAPaidLinkNeverMakesAStorePaymentGoOverdue() async {
+        let checkout = await loaded()
+        await checkout.buy(.racePass)
+        // Web checkout is turned off, so the next tap pays in the store.
+        web.country = "CAN"
+        _ = await checkout.load(roomId: "a", noRaceStatus: "")
+        await checkout.buy(.racePass)
+        XCTAssertEqual(store.bought, ["a race_pass"])
+        XCTAssertTrue(checkout.receive(WebCheckoutReturn(roomId: "a", result: .paid)))
+        await until("read") { !checkout.working && checkout.status == PurchasePhase.pending(.racePass).message }
+        clock.advance(2 * 3600)
+        _ = await checkout.load(roomId: "a", noRaceStatus: "")
+        XCTAssertTrue(checkout.pending)
+    }
+
     func testAClosedRedeemSheetDoesNotBlockBuying() async {
         let checkout = await loaded()
         await checkout.redeem(.racePass) { _ in }
