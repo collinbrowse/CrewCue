@@ -16,9 +16,21 @@ export type StoredTrackPoint = {
 
 const memoryTracks = new Map<string, StoredTrackPoint[]>();
 
+let appendFailureForTests: Error | undefined;
+
+/** Test-only: the next non-empty `appendTrackPoints` throws `error` and stores nothing (memory mode included). */
+export function setTrackAppendFailureForTests(error: Error | undefined): void {
+  appendFailureForTests = error;
+}
+
 export async function appendTrackPoints(roomId: string, points: StoredTrackPoint[]): Promise<void> {
   if (points.length === 0) {
     return;
+  }
+  const failure = appendFailureForTests;
+  if (failure) {
+    appendFailureForTests = undefined;
+    throw failure;
   }
   const pool = getPersistencePool();
   if (!pool) {
