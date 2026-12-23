@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { RaceRoomLatestPingResponse, RaceRoomProjection } from "@crewcue/contracts";
 import { buildApp } from "../app.js";
+import { getRoomPersistenceMode } from "../lib/roomPersistence.js";
 import { lineStringRouteOverlayForCheckpoints } from "../lib/testCourseRouteLayer.js";
+import { runStepsInFreshProcess } from "../lib/testFreshProcess.js";
 
 /**
  * Courses that pass the same ground twice: a loop that finishes where it starts, and an
@@ -233,3 +235,119 @@ test("a runner heading out on an out-and-back course is on the way out, not the 
 
   await app.close();
 });
+
+test(
+  "a runner heading home on an out-and-back course is still heading home after an API restart, and finishes at the finish",
+  { skip: getRoomPersistenceMode() !== "postgres" && "needs Postgres (test:pg)", timeout: 60_000 },
+  async () => {
+    const app = buildApp();
+    await app.ready();
+    const athlete = app.jwt.sign(claims("runner"));
+    const crew = app.jwt.sign(claims("crew-a"));
+    const startMs = Date.now() - 3_600_000;
+    // About 3.3 km north, then back along the same trail. One aid station serves both legs, so it
+    // is two checkpoints at the same spot, and the finish is back at the start.
+    const start: Point = { latitude: 42.0, longitude: -70.0 };
+    const turn: Point = { latitude: 42.03, longitude: -70.0 };
+    const turnBack: Point = { latitude: 42.03, longitude: -69.9999 };
+    const finish: Point = { latitude: 42.0, longitude: -69.9999 };
+    const roomId = await createRoomWithCourse(app, athlete, {
+      checkpoints: [
+        { id: "start", ...start },
+        { id: "aid-out", latitude: 42.01, longitude: -70.0 },
+        { id: "turnaround", ...turn },
+        { id: "aid-back", latitude: 42.01, longitude: -69.9999 },
+        { id: "finish", ...finish }
+      ],
+      route: [start, turn, turnBack, finish],
+      raceStartAt: new Date(startMs).toISOString()
+    });
+    const room = await app.inject({ method: "GET", url: `/race-rooms/${roomId}`, headers: auth(athlete) });
+    const joined = await app.inject({
+      method: "POST",
+      url: "/race-rooms/join-by-code",
+      payload: { roomCode: (room.json() as { room: { joinCode: string } }).room.joinCode },
+      headers: auth(crew)
+    });
+    assert.equal(joined.statusCode, 200, joined.body);
+
+    // One fix per 0.005 degrees (about 556 m) at the planned pace. On the way home GPS puts the
+    // runner nearer the outbound line, so position alone would place them on the way out.
+    const stepMs = 267_000;
+    const fix = (step: number, latitude: number, longitude: number) => ({
+      latitude,
+      longitude,
+      recordedAtMs: startMs + step * stepMs
+    });
+    const homeLongitude = -69.99998;
+    const before = await batch(app, roomId, athlete, [
+      fix(1, 42.005, -70.0),
+      fix(2, 42.01, -70.0),
+      fix(3, 42.015, -70.0),
+      fix(4, 42.02, -70.0),
+      fix(5, 42.025, -70.0),
+      fix(6, 42.03, -70.0),
+      fix(7, 42.025, homeLongitude),
+      fix(8, 42.02, homeLongitude)
+    ]);
+    const length = before.courseLengthMeters;
+    const near = (actual: number | undefined, expected: number, message: string) =>
+      assert.ok(
+        actual !== undefined && Math.abs(actual - expected) < 100,
+        `${message}: expected about ${Math.round(expected)} of ${Math.round(length)} m, got ${actual}`
+      );
+    near(before.progressMeters, (length * 4) / 6, "before the restart the runner is a third of the way home");
+    const aidOutCrossedAt = new Date(startMs + 2 * stepMs).toISOString();
+    assert.equal(split(before, "aid-out").crossedAtRecordedAt, aidOutCrossedAt);
+    await app.close();
+
+    // The API restarts (deploy, crash) while the runner is on the way home.
+    const send = (step: number, latitude: number) => ({
+      method: "POST",
+      url: `/race-rooms/${roomId}/pings/batch`,
+      user: "runner",
+      payload: {
+        points: [{ latitude, longitude: homeLongitude, recordedAt: new Date(startMs + step * stepMs).toISOString() }],
+        uploadIntervalSeconds: 60
+      }
+    });
+    const crewReads = (path: string) => ({ method: "GET", url: `/race-rooms/${roomId}/${path}`, user: "crew-a" });
+    const results = runStepsInFreshProcess([
+      send(10, 42.01),
+      crewReads("pings/latest"),
+      crewReads("projection"),
+      send(12, 42.0),
+      crewReads("pings/latest"),
+      crewReads("projection")
+    ]);
+    assert.deepEqual(
+      results.map((r) => r.status),
+      [200, 200, 200, 200, 200, 200],
+      JSON.stringify(results.map((r) => r.body))
+    );
+    for (const index of [0, 3]) {
+      assert.equal((results[index]?.body as { acceptedCount: number }).acceptedCount, 1, "the fix is accepted");
+    }
+    const progressOf = (index: number) => (results[index]?.body as RaceRoomLatestPingResponse).ping?.progressMeters;
+    const projectionOf = (index: number) => results[index]?.body as RaceRoomProjection;
+
+    // Back at the shared aid station: the second pass, with the first pass's time untouched.
+    near(progressOf(1), (length * 5) / 6, "crew see the runner on the way home at the aid station");
+    const atAid = projectionOf(2);
+    assert.equal(split(atAid, "aid-out").crossedAtRecordedAt, aidOutCrossedAt, "the way-out time is kept");
+    assert.equal(
+      split(atAid, "aid-back").crossedAtRecordedAt,
+      new Date(startMs + 10 * stepMs).toISOString(),
+      "the way-back pass is crossed now"
+    );
+    assert.equal(split(atAid, "finish").crossedAtRecordedAt, null, "the finish is not crossed yet");
+
+    // At the finish, which is the same ground as the start.
+    near(progressOf(4), length, "crew see the runner at the finish, not back at the start");
+    assert.equal(
+      split(projectionOf(5), "finish").crossedAtRecordedAt,
+      new Date(startMs + 12 * stepMs).toISOString(),
+      "the finish is crossed when the runner gets there"
+    );
+  }
+);
