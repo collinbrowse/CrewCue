@@ -3,7 +3,7 @@
 
 Postgres schema rebuilt from `services/api/db/migrations` in order, and the API files that name each table. In `PERSISTENCE_MODE=memory` none of these tables exist; the same stores keep state in process.
 
-**24 tables** from 27 migrations. Dropped: `chat_channel_envelopes`, `chat_device_keys`, `chat_identity_backup`, `chat_push_tokens`, `chat_room_crypto_state`, `chat_user_identity`.
+**25 tables** from 28 migrations. Dropped: `chat_channel_envelopes`, `chat_device_keys`, `chat_identity_backup`, `chat_push_tokens`, `chat_room_crypto_state`, `chat_user_identity`.
 
 ## `billing_grants`
 
@@ -285,6 +285,20 @@ Created in [services/api/db/migrations/0015_room_athlete_pings.sql](../../../ser
 Primary key: `room_id, recorded_at`.
 
 Read/written by: [services/api/src/lib/athletePingTrack.ts](../../../services/api/src/lib/athletePingTrack.ts), [services/api/src/lib/courseHistory/sources/crewcueRoom.ts](../../../services/api/src/lib/courseHistory/sources/crewcueRoom.ts), [services/api/src/lib/roomPersistence.ts](../../../services/api/src/lib/roomPersistence.ts).
+
+## `room_removed_member_hashes`
+
+Created in [services/api/db/migrations/0024_room_removed_member_hashes.sql](../../../services/api/db/migrations/0024_room_removed_member_hashes.sql).
+
+| Column | Type |
+| --- | --- |
+| `room_id` | TEXT NOT NULL |
+| `user_hash` | TEXT NOT NULL |
+| `removed_at` | TIMESTAMPTZ NOT NULL |
+
+Primary key: `room_id, user_hash`.
+
+Read/written by: [services/api/src/lib/roomPersistence.ts](../../../services/api/src/lib/roomPersistence.ts), [services/api/src/lib/roomRemovalStore.ts](../../../services/api/src/lib/roomRemovalStore.ts).
 
 ## `room_removed_members`
 

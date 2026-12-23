@@ -44,8 +44,8 @@ High fan-in modules are where a change spreads furthest.
 
 | Module | Imported by | Lines |
 | --- | --- | --- |
-| [services/api/src/lib/roomPersistence.ts](../../../services/api/src/lib/roomPersistence.ts) | 18 | 1479 |
-| [services/api/src/routes/raceRooms.ts](../../../services/api/src/routes/raceRooms.ts) | 17 | 6147 |
+| [services/api/src/lib/roomPersistence.ts](../../../services/api/src/lib/roomPersistence.ts) | 18 | 1491 |
+| [services/api/src/routes/raceRooms.ts](../../../services/api/src/routes/raceRooms.ts) | 17 | 6149 |
 | [services/api/src/lib/projectionTuning.ts](../../../services/api/src/lib/projectionTuning.ts) | 9 | 51 |
 | [services/api/src/lib/billingEntitlement.ts](../../../services/api/src/lib/billingEntitlement.ts) | 8 | 261 |
 | [services/api/src/lib/chatPersistence.ts](../../../services/api/src/lib/chatPersistence.ts) | 8 | 419 |
@@ -53,7 +53,7 @@ High fan-in modules are where a change spreads furthest.
 | [services/api/src/lib/courseHistory/format.ts](../../../services/api/src/lib/courseHistory/format.ts) | 6 | 193 |
 | [services/api/src/lib/pacingEstimate/microModel/courseMesh.ts](../../../services/api/src/lib/pacingEstimate/microModel/courseMesh.ts) | 6 | 129 |
 | [services/api/src/lib/pacingEstimate/microModel/runnerProfile.ts](../../../services/api/src/lib/pacingEstimate/microModel/runnerProfile.ts) | 6 | 239 |
-| [services/api/src/lib/raceProjection.ts](../../../services/api/src/lib/raceProjection.ts) | 6 | 933 |
+| [services/api/src/lib/raceProjection.ts](../../../services/api/src/lib/raceProjection.ts) | 6 | 943 |
 | [services/api/src/lib/activityHistoryStore.ts](../../../services/api/src/lib/activityHistoryStore.ts) | 5 | 277 |
 | [services/api/src/lib/billingStore.ts](../../../services/api/src/lib/billingStore.ts) | 5 | 403 |
 | [services/api/src/lib/bodyLimits.ts](../../../services/api/src/lib/bodyLimits.ts) | 5 | 81 |
@@ -79,7 +79,7 @@ High fan-in modules are where a change spreads furthest.
 | [services/api/src/lib/pacingEstimate/types.ts](../../../services/api/src/lib/pacingEstimate/types.ts) | 3 | 44 |
 | [services/api/src/lib/platformEventLog.ts](../../../services/api/src/lib/platformEventLog.ts) | 3 | 333 |
 | [services/api/src/lib/raceRoomDeletion.ts](../../../services/api/src/lib/raceRoomDeletion.ts) | 3 | 83 |
-| [services/api/src/lib/roomRemovalStore.ts](../../../services/api/src/lib/roomRemovalStore.ts) | 3 | 68 |
+| [services/api/src/lib/roomRemovalStore.ts](../../../services/api/src/lib/roomRemovalStore.ts) | 3 | 128 |
 | [services/api/src/lib/runnerSlowdown.ts](../../../services/api/src/lib/runnerSlowdown.ts) | 3 | 117 |
 | [services/api/src/lib/strava/stravaClient.ts](../../../services/api/src/lib/strava/stravaClient.ts) | 3 | 334 |
 | [services/api/src/lib/stravaConnectionStore.ts](../../../services/api/src/lib/stravaConnectionStore.ts) | 3 | 259 |
@@ -220,33 +220,34 @@ Top-level Swift types per file in `packages/client-core/Sources` (shared by iOS 
 | [packages/client-core/Sources/CrewCueClientCore/SuggestedDisplayName.swift](../../../packages/client-core/Sources/CrewCueClientCore/SuggestedDisplayName.swift) | `SuggestedDisplayName` |
 | [packages/client-core/Sources/CrewCueClientCore/UserFacingError.swift](../../../packages/client-core/Sources/CrewCueClientCore/UserFacingError.swift) | `UserFacingError` |
 | [packages/client-core/Sources/CrewCueClientCore/UserStorage.swift](../../../packages/client-core/Sources/CrewCueClientCore/UserStorage.swift) | `UserStorage`, `SessionExpiryTransport` |
+| [packages/client-core/Sources/CrewCueClientCore/WebCheckout.swift](../../../packages/client-core/Sources/CrewCueClientCore/WebCheckout.swift) | `PurchaseRoute`, `PurchaseButton`, `WebCheckoutSession`, `WebCheckoutVisit`, `WebCheckoutStart`, `WebCheckoutErrors`, `WebCheckoutFlow`, `WebCheckoutResult`, `WebCheckoutReturn`, `WebCheckoutReturnLink` |
 
 ## Native client trees
 
 ### client-core (Swift, shared)
 
-128 files under `packages/client-core/Sources/`.
+129 files under `packages/client-core/Sources/`.
 
 | Directory | Files | Lines |
 | --- | --- | --- |
-| `CrewCueClientCore` | 77 | 16961 |
-| `CrewCueClientCore/Generated` | 51 | 997 |
+| `CrewCueClientCore` | 78 | 17331 |
+| `CrewCueClientCore/Generated` | 51 | 1001 |
 
 ### iOS app (SwiftUI)
 
-91 files under `apps/ios/CrewCue/`.
+94 files under `apps/ios/CrewCue/`.
 
 | Directory | Files | Lines |
 | --- | --- | --- |
 | `.` | 3 | 116 |
-| `App` | 15 | 2253 |
+| `App` | 17 | 2389 |
 | `Brand` | 2 | 286 |
 | `Design` | 10 | 2075 |
 | `Logging` | 2 | 18 |
 | `Screens/ActivityImport` | 4 | 700 |
 | `Screens/AthleteSetup` | 2 | 146 |
 | `Screens/Auth` | 2 | 223 |
-| `Screens/Billing` | 2 | 455 |
+| `Screens/Billing` | 3 | 908 |
 | `Screens/BrandLoader` | 1 | 47 |
 | `Screens/Chat` | 4 | 955 |
 | `Screens/Incidents` | 2 | 188 |
@@ -254,12 +255,12 @@ Top-level Swift types per file in `packages/client-core/Sources` (shared by iOS 
 | `Screens/Join` | 2 | 462 |
 | `Screens/Map` | 7 | 3289 |
 | `Screens/Notifications` | 2 | 116 |
-| `Screens/Onboarding` | 15 | 4659 |
+| `Screens/Onboarding` | 15 | 4636 |
 | `Screens/Pace` | 2 | 2183 |
 | `Screens/Profile` | 2 | 671 |
-| `Screens/RoomMembers` | 2 | 245 |
+| `Screens/RoomMembers` | 2 | 249 |
 | `Screens/Settings` | 2 | 389 |
-| `Screens/Shell` | 4 | 806 |
+| `Screens/Shell` | 4 | 811 |
 | `Screens/Strava` | 2 | 193 |
 
 ### Android app (Compose)
@@ -274,10 +275,10 @@ Top-level Swift types per file in `packages/client-core/Sources` (shared by iOS 
 | `kotlin/com/crewcue/android/crash` | 2 | 108 |
 | `kotlin/com/crewcue/android/data` | 3 | 944 |
 | `kotlin/com/crewcue/android/di` | 1 | 123 |
-| `kotlin/com/crewcue/android/generated` | 51 | 524 |
+| `kotlin/com/crewcue/android/generated` | 51 | 526 |
 | `kotlin/com/crewcue/android/invite` | 1 | 123 |
 | `kotlin/com/crewcue/android/logging` | 1 | 10 |
-| `kotlin/com/crewcue/android/nav` | 2 | 147 |
+| `kotlin/com/crewcue/android/nav` | 2 | 148 |
 | `kotlin/com/crewcue/android/session` | 4 | 284 |
 | `kotlin/com/crewcue/android/ui` | 6 | 2575 |
 | `kotlin/com/crewcue/android/ui/activity` | 3 | 1115 |
