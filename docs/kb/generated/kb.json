@@ -425,91 +425,91 @@
       "path": "/race-rooms/:roomId/pings/track",
       "guard": "identity + membership",
       "file": "services/api/src/routes/raceRooms.ts",
-      "line": 5348
+      "line": 5350
     },
     {
       "method": "GET",
       "path": "/race-rooms/:roomId/projection",
       "guard": "identity + membership",
       "file": "services/api/src/routes/raceRooms.ts",
-      "line": 5389
+      "line": 5391
     },
     {
       "method": "POST",
       "path": "/race-rooms/:roomId/checkpoints/:cpId/manual-stop",
       "guard": "identity + membership",
       "file": "services/api/src/routes/raceRooms.ts",
-      "line": 5442
+      "line": 5444
     },
     {
       "method": "PATCH",
       "path": "/race-rooms/:roomId/checkpoints/:cpId/visits/:visitIndex/resolved-source",
       "guard": "identity + membership",
       "file": "services/api/src/routes/raceRooms.ts",
-      "line": 5603
+      "line": 5605
     },
     {
       "method": "GET",
       "path": "/race-rooms/:roomId/tasks",
       "guard": "identity + membership",
       "file": "services/api/src/routes/raceRooms.ts",
-      "line": 5684
+      "line": 5686
     },
     {
       "method": "POST",
       "path": "/race-rooms/:roomId/tasks/:taskId/assign",
       "guard": "identity + membership",
       "file": "services/api/src/routes/raceRooms.ts",
-      "line": 5731
+      "line": 5733
     },
     {
       "method": "POST",
       "path": "/race-rooms/:roomId/tasks/:taskId/start",
       "guard": "identity + membership",
       "file": "services/api/src/routes/raceRooms.ts",
-      "line": 5808
+      "line": 5810
     },
     {
       "method": "POST",
       "path": "/race-rooms/:roomId/tasks/:taskId/complete",
       "guard": "identity + membership",
       "file": "services/api/src/routes/raceRooms.ts",
-      "line": 5869
+      "line": 5871
     },
     {
       "method": "GET",
       "path": "/race-rooms/:roomId/protocol-notes",
       "guard": "identity + membership",
       "file": "services/api/src/routes/raceRooms.ts",
-      "line": 5930
+      "line": 5932
     },
     {
       "method": "POST",
       "path": "/race-rooms/:roomId/protocol-notes",
       "guard": "identity + membership",
       "file": "services/api/src/routes/raceRooms.ts",
-      "line": 5961
+      "line": 5963
     },
     {
       "method": "GET",
       "path": "/race-rooms/:roomId/timeline",
       "guard": "identity + membership",
       "file": "services/api/src/routes/raceRooms.ts",
-      "line": 6032
+      "line": 6034
     },
     {
       "method": "GET",
       "path": "/race-rooms/:roomId/pings/history",
       "guard": "identity + membership",
       "file": "services/api/src/routes/raceRooms.ts",
-      "line": 6058
+      "line": 6060
     },
     {
       "method": "GET",
       "path": "/race-rooms/:roomId/pings/latest",
       "guard": "identity + membership",
       "file": "services/api/src/routes/raceRooms.ts",
-      "line": 6098
+      "line": 6100
     },
     {
       "method": "POST",
@@ -901,6 +901,15 @@
       "createdIn": "services/api/db/migrations/0015_room_athlete_pings.sql"
     },
     {
+      "name": "room_removed_member_hashes",
+      "columns": [
+        "room_id",
+        "user_hash",
+        "removed_at"
+      ],
+      "createdIn": "services/api/db/migrations/0024_room_removed_member_hashes.sql"
+    },
+    {
       "name": "room_removed_members",
       "columns": [
         "room_id",
@@ -1085,7 +1094,8 @@
       "services/api/src/lib/automationAuthGuard.ts",
       "services/api/src/lib/billingEnv.ts",
       "services/api/src/lib/chatPhotoStore.ts",
-      "services/api/src/lib/errorReporting.ts"
+      "services/api/src/lib/errorReporting.ts",
+      "services/api/src/lib/roomRemovalEnv.ts"
     ],
     "OSRM_ROUTER_BASE_URL": [
       "services/api/src/routes/routingRoutes.ts"
@@ -1127,6 +1137,9 @@
     "REVENUECAT_WEBHOOK_AUTH": [
       "services/api/src/routes/billingRoutes.ts"
     ],
+    "ROOM_REMOVAL_HASH_KEY": [
+      "services/api/src/lib/roomRemovalEnv.ts"
+    ],
     "SENTRY_DSN": [
       "services/api/src/lib/errorReporting.ts"
     ],
@@ -1162,6 +1175,6 @@
     "large": 21,
     "timers": 4,
     "untestedLib": 52,
-    "parityGaps": 17
+    "parityGaps": 18
   }
 }
