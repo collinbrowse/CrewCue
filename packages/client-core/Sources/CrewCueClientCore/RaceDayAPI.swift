@@ -569,10 +569,17 @@ public enum RaceDayAPI {
         try await send(graph, "/me", method: .delete, body: nil)
     }
 
+    /// How long one ping batch, check-in, chat or push-token send may take during a flush.
+    public static let flushRequestDeadlineSeconds: Double = 90
+
     /// Sends the outbox. Location samples go to `POST /pings/batch`, one request per room per 500,
     /// with `uploadIntervalSeconds` so the server can judge staleness from the runner's setting.
     /// A queued course upload answered 429 backs off (`OutboxStore.flush`), timed by `graph.clock`.
-    public static func flushOutbox(graph: ClientGraph, uploadIntervalSeconds: Int? = nil) async throws -> FlushReport {
+    public static func flushOutbox(
+        graph: ClientGraph,
+        uploadIntervalSeconds: Int? = nil,
+        deadlineSeconds: Double = RaceDayAPI.flushRequestDeadlineSeconds
+    ) async throws -> FlushReport {
         guard let outbox = graph.outbox, let baseURL = graph.baseURL else {
             throw ClientHTTPError(status: 0, message: "Outbox is not configured.")
         }
