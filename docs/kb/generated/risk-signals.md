@@ -10,7 +10,7 @@ Mechanical signals worth a human look. Each is a pointer, not a verdict; triage 
 | Source files ≥ 800 lines | 21 |
 | In-process timers in the API | 4 |
 | API lib modules with no same-named test | 52 |
-| Native features not passing on both platforms | 17 |
+| Native features not passing on both platforms | 18 |
 | Files with TODO/FIXME/HACK | 0 |
 
 ## Routes with no auth guard detected
@@ -41,20 +41,20 @@ Files over 800 lines concentrate merge conflicts and review misses.
 
 | File | Lines |
 | --- | --- |
-| [services/api/src/routes/raceRooms.ts](../../../services/api/src/routes/raceRooms.ts) | 6147 |
+| [services/api/src/routes/raceRooms.ts](../../../services/api/src/routes/raceRooms.ts) | 6149 |
 | [packages/client-core/Sources/CrewCueClientCore/RuntimeBridge.swift](../../../packages/client-core/Sources/CrewCueClientCore/RuntimeBridge.swift) | 2366 |
 | [apps/android/app/src/main/kotlin/com/crewcue/android/ui/ShellViewModel.kt](../../../apps/android/app/src/main/kotlin/com/crewcue/android/ui/ShellViewModel.kt) | 1649 |
 | [apps/android/app/src/main/kotlin/com/crewcue/android/ui/onboarding/RunnerSetupViewModel.kt](../../../apps/android/app/src/main/kotlin/com/crewcue/android/ui/onboarding/RunnerSetupViewModel.kt) | 1516 |
-| [services/api/src/lib/roomPersistence.ts](../../../services/api/src/lib/roomPersistence.ts) | 1479 |
+| [services/api/src/lib/roomPersistence.ts](../../../services/api/src/lib/roomPersistence.ts) | 1491 |
 | [packages/map-core/src/courseParse.ts](../../../packages/map-core/src/courseParse.ts) | 1415 |
-| [packages/contracts/src/index.ts](../../../packages/contracts/src/index.ts) | 1299 |
+| [packages/contracts/src/index.ts](../../../packages/contracts/src/index.ts) | 1312 |
 | [apps/ios/CrewCue/Screens/Map/MapView.swift](../../../apps/ios/CrewCue/Screens/Map/MapView.swift) | 1290 |
 | [apps/ios/CrewCue/Screens/Pace/PaceView.swift](../../../apps/ios/CrewCue/Screens/Pace/PaceView.swift) | 1259 |
-| [apps/ios/CrewCue/App/ShellModel.swift](../../../apps/ios/CrewCue/App/ShellModel.swift) | 1202 |
+| [apps/ios/CrewCue/App/ShellModel.swift](../../../apps/ios/CrewCue/App/ShellModel.swift) | 1230 |
 | [apps/ios/CrewCue/Screens/Onboarding/RunnerSetupModel.swift](../../../apps/ios/CrewCue/Screens/Onboarding/RunnerSetupModel.swift) | 1173 |
 | [apps/ios/CrewCue/Screens/Map/MapModel.swift](../../../apps/ios/CrewCue/Screens/Map/MapModel.swift) | 1035 |
 | [apps/android/app/src/main/kotlin/com/crewcue/android/ui/pace/PaceScreen.kt](../../../apps/android/app/src/main/kotlin/com/crewcue/android/ui/pace/PaceScreen.kt) | 1026 |
-| [services/api/src/lib/raceProjection.ts](../../../services/api/src/lib/raceProjection.ts) | 933 |
+| [services/api/src/lib/raceProjection.ts](../../../services/api/src/lib/raceProjection.ts) | 943 |
 | [apps/ios/CrewCue/Screens/Pace/PaceModel.swift](../../../apps/ios/CrewCue/Screens/Pace/PaceModel.swift) | 924 |
 | [apps/android/app/src/main/kotlin/com/crewcue/android/ui/onboarding/RacePreviewScreen.kt](../../../apps/android/app/src/main/kotlin/com/crewcue/android/ui/onboarding/RacePreviewScreen.kt) | 914 |
 | [services/api/src/routes/raceRoomSchedule.ts](../../../services/api/src/routes/raceRoomSchedule.ts) | 914 |
@@ -128,8 +128,8 @@ May still be covered through route tests; check before relying on it.
 - [services/api/src/lib/testCourseRouteLayer.ts](../../../services/api/src/lib/testCourseRouteLayer.ts)
 - [services/api/src/lib/testFreshProcess.ts](../../../services/api/src/lib/testFreshProcess.ts)
 - [services/api/src/lib/testPushTokens.ts](../../../services/api/src/lib/testPushTokens.ts)
+- [services/api/src/lib/testZip.ts](../../../services/api/src/lib/testZip.ts)
 - [services/api/src/lib/uploadParseWorker.ts](../../../services/api/src/lib/uploadParseWorker.ts)
-- [services/api/src/lib/zipArchive.ts](../../../services/api/src/lib/zipArchive.ts)
 
 ## Native parity gaps
 
@@ -151,6 +151,7 @@ From `clients/behavior/deeplinks.json`. `pass` requires a device proof file.
 | `push-registration` | v1 | fail | fail |
 | `tracking-reminder` | v1 | fail | fail |
 | `unlock-reminder` | v1 | fail | fail |
+| `billing-web-checkout` | v1 | pass | fail |
 | `race-rename` | v1 | fail | fail |
 | `course-locked` | v1 | fail | fail |
 | `race-delete` | v1 | fail | fail |

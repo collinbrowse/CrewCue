@@ -236,6 +236,102 @@ test("a runner heading out on an out-and-back course is on the way out, not the 
   await app.close();
 });
 
+// About 3.3 km north and back on the same trail, the return line a few metres beside the outbound
+// one: 6.7 km, 53 minutes at the planned 8:00/km.
+const OUT_AND_BACK_START: Point = { latitude: 42.0, longitude: -70.0 };
+const OUT_AND_BACK_TURN: Point = { latitude: 42.03, longitude: -70.0 };
+const OUT_AND_BACK_FINISH: Point = { latitude: 42.0, longitude: -69.9999 };
+const OUT_AND_BACK = {
+  checkpoints: [
+    { id: "start", ...OUT_AND_BACK_START },
+    { id: "turnaround", ...OUT_AND_BACK_TURN },
+    { id: "finish", ...OUT_AND_BACK_FINISH }
+  ],
+  route: [OUT_AND_BACK_START, OUT_AND_BACK_TURN, { latitude: 42.03, longitude: -69.9999 }, OUT_AND_BACK_FINISH]
+};
+
+test("a runner whose first ping comes after the turnaround is on the way home, and finishes at the finish", async () => {
+  const app = buildApp();
+  await app.ready();
+  const athlete = app.jwt.sign(claims("runner"));
+  const now = Date.now();
+  const startMs = now - 60 * 60_000;
+  const roomId = await createRoomWithCourse(app, athlete, {
+    ...OUT_AND_BACK,
+    raceStartAt: new Date(startMs).toISOString()
+  });
+
+  // Tracking was only turned on 43 minutes in, about 1.3 km from the finish.
+  const first = await batch(app, roomId, athlete, [
+    { latitude: 42.012, longitude: -69.99995, recordedAtMs: startMs + 43 * 60_000 }
+  ]);
+  assert.ok(
+    first.progressMeters > 5200 && first.progressMeters < 5500,
+    `about 5350 of ${Math.round(first.courseLengthMeters)} m, got ${Math.round(first.progressMeters)} m`
+  );
+  assert.ok((await latestProgress(app, roomId, athlete)) > 5200, "crew read the same progress");
+
+  const last = await batch(
+    app,
+    roomId,
+    athlete,
+    [0.009, 0.006, 0.003, 0].map((dLat, i) => ({
+      latitude: 42.0 + dLat,
+      longitude: -69.99995,
+      recordedAtMs: startMs + 46 * 60_000 + i * 3 * 60_000
+    }))
+  );
+  assert.ok(
+    last.progressMeters > last.courseLengthMeters - 100,
+    `at the finish, ${Math.round(last.courseLengthMeters)} m, got ${Math.round(last.progressMeters)} m`
+  );
+  assert.equal(last.finishCrossed, true, "the finish is crossed");
+
+  await app.close();
+});
+
+test("a runner whose first ping comes on the way out is on the way out", async () => {
+  const app = buildApp();
+  await app.ready();
+  const athlete = app.jwt.sign(claims("runner"));
+  const startMs = Date.now() - 60 * 60_000;
+  const roomId = await createRoomWithCourse(app, athlete, {
+    ...OUT_AND_BACK,
+    raceStartAt: new Date(startMs).toISOString()
+  });
+
+  // 15 minutes in, slower than plan, nearer the return line.
+  const first = await batch(app, roomId, athlete, [
+    { latitude: 42.012, longitude: -69.99992, recordedAtMs: startMs + 15 * 60_000 }
+  ]);
+  assert.ok(
+    first.progressMeters > 1200 && first.progressMeters < 1500,
+    `about 1330 m out, got ${Math.round(first.progressMeters)} m`
+  );
+
+  await app.close();
+});
+
+test("a first ping at the start line long after the race start is at the start, not the finish", async () => {
+  const app = buildApp();
+  await app.ready();
+  const athlete = app.jwt.sign(claims("runner"));
+  const startMs = Date.now() - 60 * 60_000;
+  const roomId = await createRoomWithCourse(app, athlete, {
+    ...OUT_AND_BACK,
+    raceStartAt: new Date(startMs).toISOString()
+  });
+
+  // The gun went 50 minutes late and nobody moved the start: the runner is still on the line.
+  const first = await batch(app, roomId, athlete, [
+    { latitude: 42.0002, longitude: -69.99995, recordedAtMs: startMs + 50 * 60_000 }
+  ]);
+  assert.ok(first.progressMeters < 100, `at the start, got ${Math.round(first.progressMeters)} m`);
+  assert.equal(first.finishCrossed, false, "the race is not finished");
+
+  await app.close();
+});
+
 test(
   "a runner heading home on an out-and-back course is still heading home after an API restart, and finishes at the finish",
   { skip: getRoomPersistenceMode() !== "postgres" && "needs Postgres (test:pg)", timeout: 60_000 },
@@ -245,21 +341,17 @@ test(
     const athlete = app.jwt.sign(claims("runner"));
     const crew = app.jwt.sign(claims("crew-a"));
     const startMs = Date.now() - 3_600_000;
-    // About 3.3 km north, then back along the same trail. One aid station serves both legs, so it
-    // is two checkpoints at the same spot, and the finish is back at the start.
-    const start: Point = { latitude: 42.0, longitude: -70.0 };
-    const turn: Point = { latitude: 42.03, longitude: -70.0 };
-    const turnBack: Point = { latitude: 42.03, longitude: -69.9999 };
-    const finish: Point = { latitude: 42.0, longitude: -69.9999 };
+    // One aid station serves both legs, so it is two checkpoints at the same spot, and the finish
+    // is back at the start.
     const roomId = await createRoomWithCourse(app, athlete, {
       checkpoints: [
-        { id: "start", ...start },
+        { id: "start", ...OUT_AND_BACK_START },
         { id: "aid-out", latitude: 42.01, longitude: -70.0 },
-        { id: "turnaround", ...turn },
+        { id: "turnaround", ...OUT_AND_BACK_TURN },
         { id: "aid-back", latitude: 42.01, longitude: -69.9999 },
-        { id: "finish", ...finish }
+        { id: "finish", ...OUT_AND_BACK_FINISH }
       ],
-      route: [start, turn, turnBack, finish],
+      route: OUT_AND_BACK.route,
       raceStartAt: new Date(startMs).toISOString()
     });
     const room = await app.inject({ method: "GET", url: `/race-rooms/${roomId}`, headers: auth(athlete) });
