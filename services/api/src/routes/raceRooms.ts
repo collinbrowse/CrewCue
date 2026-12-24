@@ -4877,7 +4877,8 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
           previousPing,
           previous: snapshot,
           routeMetricPoints,
-          canonicalCourseLengthMeters: room.courseDistanceMeters
+          canonicalCourseLengthMeters: room.courseDistanceMeters,
+          isFirstRacePing: previousPing === null
         });
         if (
           reachedRouteEndAt === undefined &&
