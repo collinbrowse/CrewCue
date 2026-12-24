@@ -479,6 +479,8 @@ export function recomputeRaceProjection(params: {
   routeMetricPoints: CourseMetricPoint[];
   /** Denormalized room distance when `derivedMetrics` is absent (tests / transitional payloads). */
   canonicalCourseLengthMeters?: number;
+  /** `ping` is the race's first: the runner's last progress is not known, only the time since the start. */
+  isFirstRacePing?: boolean;
 }): { projection: RaceRoomProjectionCore; state: ProjectionPreviousState } {
   const {
     roomId,
@@ -489,7 +491,8 @@ export function recomputeRaceProjection(params: {
     previous,
     previousPing,
     routeMetricPoints,
-    canonicalCourseLengthMeters
+    canonicalCourseLengthMeters,
+    isFirstRacePing
   } = params;
   const activatedAtMs = Date.parse(activatedAt);
   const recordedAtMs = Date.parse(ping.recordedAt);
@@ -509,10 +512,16 @@ export function recomputeRaceProjection(params: {
   // their last progress plus the ground they have likely covered since the previous ping. That
   // is never less than plan pace: the rolling speed drops towards zero at a long stop, and with
   // no forward lean a runner leaving a turnaround could be followed back down the outbound leg.
+  // The race's first ping has no last progress. A runner who turned tracking on late may be past
+  // the turnaround, so expect plan pace since the start. One still at the start line is starting,
+  // however late the gun went: the finish is often the same ground.
+  const isLateFirstPing = isFirstRacePing === true && !isPingInsideRadius(course.checkpoints[0]!, ping, course.checkpoints[0]!);
   const secondsSincePreviousPing =
     previousPing !== null && previousPing !== undefined
       ? Math.max(0, (recordedAtMs - Date.parse(previousPing.recordedAt)) / 1000)
-      : 0;
+      : isLateFirstPing
+        ? Math.max(0, (recordedAtMs - activatedAtMs) / 1000)
+        : 0;
   const expectedProgressMeters =
     (previous?.lastProgressMeters ?? 0) +
     (Number.isFinite(secondsSincePreviousPing) ? secondsSincePreviousPing : 0) *
