@@ -99,18 +99,30 @@ export function readApnsConfig(env: NodeJS.ProcessEnv = process.env): ApnsConfig
 
 const http2Sessions = new Map<string, http2.ClientHttp2Session>();
 
-/** Default APNs request over a cached HTTP/2 session per origin. */
+/** Drops `session` from the cache, unless a newer one already took its place. */
+function forgetHttp2Session(origin: string, session: http2.ClientHttp2Session): void {
+  if (http2Sessions.get(origin) === session) http2Sessions.delete(origin);
+}
+
+/**
+ * Default APNs request over a cached HTTP/2 session per origin. Rejects when no response comes, so
+ * the caller retries. A request that times out also closes its session: a connection the network
+ * dropped without a reset looks open for many minutes, and every push sent on it would be lost.
+ * Other requests on that session reject too, and retry on a new one.
+ */
 export const http2ApnsRequest: ApnsRequest = ({ origin, path, headers, body }) =>
   new Promise((resolve, reject) => {
     let session = http2Sessions.get(origin);
     if (!session || session.closed || session.destroyed) {
-      session = http2.connect(origin);
-      session.on("error", () => http2Sessions.delete(origin));
-      session.on("close", () => http2Sessions.delete(origin));
-      session.unref();
-      http2Sessions.set(origin, session);
+      const opened = http2.connect(origin);
+      opened.on("error", () => forgetHttp2Session(origin, opened));
+      opened.on("close", () => forgetHttp2Session(origin, opened));
+      opened.unref();
+      http2Sessions.set(origin, opened);
+      session = opened;
     }
-    const req = session.request({ ":method": "POST", ":path": path, ...headers });
+    const used = session;
+    const req = used.request({ ":method": "POST", ":path": path, ...headers });
     let status = 0;
     let data = "";
     req.setEncoding("utf8");
@@ -120,9 +132,16 @@ export const http2ApnsRequest: ApnsRequest = ({ origin, path, headers, body }) =
     req.on("data", (chunk: string) => {
       data += chunk;
     });
-    req.on("end", () => resolve({ status, body: data }));
+    req.on("end", () => {
+      if (status) resolve({ status, body: data });
+    });
     req.on("error", reject);
-    req.setTimeout(PUSH_REQUEST_TIMEOUT_MS, () => req.close(http2.constants.NGHTTP2_CANCEL));
+    // A stream can close with neither a response nor an error. No-op once settled.
+    req.on("close", () => reject(new Error("APNs closed the request without a response")));
+    req.setTimeout(PUSH_REQUEST_TIMEOUT_MS, () => {
+      forgetHttp2Session(origin, used);
+      used.destroy(new Error(`APNs did not answer within ${PUSH_REQUEST_TIMEOUT_MS} ms`));
+    });
     req.end(body);
   });
 
