@@ -1,6 +1,7 @@
 import Foundation
 
-/// Hard time limit for a read that is safe to abandon.
+/// Hard time limit for a request that is safe to abandon: a read, or a write the server
+/// recognizes when it is sent again.
 ///
 /// A connection that dies without a reset (a phone leaving coverage, a carrier NAT dropping
 /// state) can leave a request waiting forever: Foundation on Android does not always enforce

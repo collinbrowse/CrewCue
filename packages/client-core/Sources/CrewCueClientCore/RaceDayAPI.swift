@@ -569,10 +569,22 @@ public enum RaceDayAPI {
         try await send(graph, "/me", method: .delete, body: nil)
     }
 
+    /// How long one ping batch, check-in, chat or push-token send may take during a flush. A
+    /// connection that dies without a reset never answers (`Deadline`), and the outbox holds a
+    /// request's rows, and the room's newer pings, until it returns. Past this the rows are pending
+    /// again. Resending is safe: the server answers a stored sample `duplicate`, and chat and
+    /// check-ins keep their ids and idempotency keys.
+    public static let flushRequestDeadlineSeconds: Double = 90
+
     /// Sends the outbox. Location samples go to `POST /pings/batch`, one request per room per 500,
     /// with `uploadIntervalSeconds` so the server can judge staleness from the runner's setting.
     /// A queued course upload answered 429 backs off (`OutboxStore.flush`), timed by `graph.clock`.
-    public static func flushOutbox(graph: ClientGraph, uploadIntervalSeconds: Int? = nil) async throws -> FlushReport {
+    /// Course uploads have no deadline: an abandoned PUT could land after a newer course.
+    public static func flushOutbox(
+        graph: ClientGraph,
+        uploadIntervalSeconds: Int? = nil,
+        deadlineSeconds: Double = RaceDayAPI.flushRequestDeadlineSeconds
+    ) async throws -> FlushReport {
         guard let outbox = graph.outbox, let baseURL = graph.baseURL else {
             throw ClientHTTPError(status: 0, message: "Outbox is not configured.")
         }
@@ -594,7 +606,9 @@ public enum RaceDayAPI {
             }
             let request = APIClient.authorized(url: url, method: .post, token: token, body: body)
             do {
-                let response: AthletePingBatchResponse = try await APIClient.send(request, transport: graph.transport)
+                let response: AthletePingBatchResponse = try await Deadline.run(seconds: deadlineSeconds) {
+                    try await APIClient.send(request, transport: graph.transport)
+                }
                 return PingBatchPolicy.resolutions(for: pings, response: response)
             } catch {
                 return whole(OutboxPolicy.resolve(error))
@@ -622,7 +636,9 @@ public enum RaceDayAPI {
                 idempotencyKey: operation.idempotencyKey
             )
             do {
-                _ = try await APIClient.send(request, transport: graph.transport)
+                _ = try await Deadline.run(seconds: deadlineSeconds) {
+                    try await APIClient.send(request, transport: graph.transport)
+                }
                 return OutboxFailureResolution(status: "accepted", retryable: false, feedback: "Sent.")
             } catch let error as ClientHTTPError {
                 return OutboxPolicy.resolve(error)
