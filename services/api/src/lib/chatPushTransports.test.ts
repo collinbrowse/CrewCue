@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
+import http2 from "node:http2";
+import net, { type AddressInfo } from "node:net";
 import { decodeJwt, decodeProtectedHeader } from "jose";
 import {
   APNS_DEVELOPMENT_ORIGIN,
   APNS_PRODUCTION_ORIGIN,
   apnsTransport,
   fcmTransport,
+  http2ApnsRequest,
   normalizePem,
   platformRoutingTransport,
   readApnsConfig,
@@ -173,6 +176,57 @@ test("APNs: no request starts at or after expiresAtMs, a retry included", async 
   assert.equal(requests, 1, "already expired: no request");
   assert.deepEqual(late.failures, [{ deviceId: "d", reason: "expired" }]);
   assert.deepEqual(late.invalidDeviceIds, []);
+});
+
+test("APNs: when the open connection goes silent, the push is retried on a new one and later pushes use it", async () => {
+  const delivered: string[] = [];
+  const apns = http2.createServer((req, res) => {
+    delivered.push(req.url);
+    res.end();
+  });
+  await new Promise<void>((resolve) => apns.listen(0, "127.0.0.1", resolve));
+  // A network hop that can stop carrying the connections it has without closing them, the way a
+  // NAT or load balancer forgets an idle one. New connections still go through.
+  const sockets = new Set<net.Socket>();
+  let connections = 0;
+  const hop = net.createServer((client) => {
+    connections += 1;
+    const upstream = net.connect((apns.address() as AddressInfo).port, "127.0.0.1");
+    for (const socket of [client, upstream]) {
+      sockets.add(socket);
+      socket.on("error", () => undefined);
+    }
+    client.pipe(upstream).pipe(client);
+  });
+  const goSilent = () => {
+    for (const socket of sockets) {
+      socket.unpipe();
+      socket.resume();
+    }
+  };
+  await new Promise<void>((resolve) => hop.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(hop.address() as AddressInfo).port}`;
+  const transport = apnsTransport(apnsConfig, (req) => http2ApnsRequest({ ...req, origin }), { sleep: noSleep });
+  const send = (token: string) => transport(input([{ platform: "ios", token, userId: "u", deviceId: "d" }]));
+  try {
+    assert.equal((await send("before")).delivered, 1);
+    goSilent();
+    const first = await send("first-after");
+    const second = await send("second-after");
+    assert.deepEqual(
+      { first: first.failures, second: second.failures, delivered, connections },
+      {
+        first: [],
+        second: [],
+        delivered: ["/3/device/before", "/3/device/first-after", "/3/device/second-after"],
+        connections: 2
+      }
+    );
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    hop.close();
+    apns.close();
+  }
 });
 
 const account = {
