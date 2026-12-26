@@ -280,7 +280,10 @@ public actor OutboxStore: UserDataStore {
                 conflictKey: "check-in:\(roomId):\(checkpointId):\(clientMessageId)",
                 roomId: roomId,
                 payloadJSON: payload,
-                idempotencyKey: IdempotencyKey.hashPayload(payload),
+                // One key per check-in, not per times: crew who change a check-in and then change it
+                // back send the first times again, and the server would replay its first answer and
+                // keep the second. Stored with the row, so a resend of this check-in keeps its key.
+                idempotencyKey: IdempotencyKey.hashPayload("\(UUID().uuidString)\(payload)"),
                 clientMessageId: clientMessageId,
                 role: role
             )
