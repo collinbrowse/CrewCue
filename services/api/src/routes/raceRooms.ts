@@ -3187,35 +3187,44 @@ function rebuildRoomCourseFromCheckpoints(
   return { ok: true, room: syncWorkspaceCheckpoints(updatedRoom, recomputedCourse.checkpoints) };
 }
 
-async function persistCourseShapeChange(
+/** A checkpoint add or delete refused by the room as it is when the edit is applied. */
+class CheckpointEditRefused extends Error {
+  constructor(
+    readonly statusCode: 400 | 404,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Apply a checkpoint add or delete to the live room and save it. `edit` gets the room under its
+ * lock and returns the new checkpoint list, or throws `CheckpointEditRefused`. It must decide from
+ * that room only: a list built from a room read before the lock drops the aid stations, planned
+ * stops and check-ins saved while this edit waited its turn.
+ */
+async function persistCheckpointListChange(
   app: FastifyInstance,
   roomId: string,
-  previousRoom: RaceRoom,
-  updatedRoom: RaceRoom
-): Promise<void> {
+  edit: (latest: RaceRoom) => RaceCourseCheckpoint[]
+): Promise<RaceRoom> {
   await loadWs2RuntimeIfNeeded(roomId);
+  let previousRoom: RaceRoom | undefined;
   // Save before wiping dependents, as PUT /course does: a failed save must not leave the
   // task board, adaptive plan and sync deleted while the room keeps its previous course.
-  // Re-read under the lock so this course edit does not persist a membership list from
-  // before the runtime load (a join in that gap would otherwise 200 and then vanish).
   const persistedRoom = await commitRaceRoomUpdate(roomId, (latest) => {
-    const withCourse: RaceRoom = {
-      ...latest,
-      course: updatedRoom.course,
-      courseDistanceMeters: updatedRoom.courseDistanceMeters,
-      courseElevationGainMeters: updatedRoom.courseElevationGainMeters,
-      courseElevationLossMeters: updatedRoom.courseElevationLossMeters
-    };
-    return updatedRoom.course
-      ? syncWorkspaceCheckpoints(withCourse, updatedRoom.course.checkpoints)
-      : withCourse;
+    previousRoom = latest;
+    const rebuilt = rebuildRoomCourseFromCheckpoints(latest, edit(latest));
+    if (!rebuilt.ok) {
+      throw new CheckpointEditRefused(400, rebuilt.error);
+    }
+    return rebuilt.room;
   });
-  if (!persistedRoom) {
-    throw new Error("Race room not found");
+  if (!persistedRoom || !previousRoom) {
+    throw new CheckpointEditRefused(404, "Race room not found");
   }
   const nextCourse = persistedRoom.course;
-  const nextPace = updatedRoom.plannedPaceSecondsPerKm;
-  if (nextCourse && nextPace !== undefined) {
+  if (nextCourse) {
     const shouldResetCourseDependentState = courseDependentStateNeedsReset({
       previousRoom,
       nextCourse,
@@ -3230,6 +3239,7 @@ async function persistCourseShapeChange(
     }
   }
   await recomputeProjectionAfterCourseSave(app, roomId, persistedRoom);
+  return persistedRoom;
 }
 
 /**
@@ -3935,13 +3945,6 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: "Invalid checkpoint payload" });
     }
 
-    if (!room.course) {
-      return reply.code(400).send({ error: COURSE_ROUTE_LINE_REQUIRED_ERROR });
-    }
-    if (room.course.checkpoints.some((checkpoint) => checkpoint.id === parsed.data.id)) {
-      return reply.code(400).send({ error: `Checkpoint already exists: ${parsed.data.id}` });
-    }
-
     const nextCheckpoint: RaceCourseCheckpoint = {
       id: parsed.data.id,
       latitude: parsed.data.latitude,
@@ -3949,19 +3952,27 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
       ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}),
       ...(parsed.data.tags !== undefined ? { tags: parsed.data.tags } : {})
     };
-    const rebuilt = rebuildRoomCourseFromCheckpoints(
-      room,
-      insertCheckpointAlongCourse(
-        room.course.checkpoints,
-        nextCheckpoint,
-        resolveRouteMetricPointsFromRaceRoom(room)
-      )
-    );
-    if (!rebuilt.ok) {
-      return reply.code(400).send({ error: rebuilt.error });
+    try {
+      const updatedRoom = await persistCheckpointListChange(app, roomId, (latest) => {
+        if (!latest.course) {
+          throw new CheckpointEditRefused(400, COURSE_ROUTE_LINE_REQUIRED_ERROR);
+        }
+        if (latest.course.checkpoints.some((checkpoint) => checkpoint.id === nextCheckpoint.id)) {
+          throw new CheckpointEditRefused(400, `Checkpoint already exists: ${nextCheckpoint.id}`);
+        }
+        return insertCheckpointAlongCourse(
+          latest.course.checkpoints,
+          nextCheckpoint,
+          resolveRouteMetricPointsFromRaceRoom(latest)
+        );
+      });
+      return reply.code(201).send(roomForViewer(updatedRoom, request.identity?.sub));
+    } catch (err) {
+      if (err instanceof CheckpointEditRefused) {
+        return reply.code(err.statusCode).send({ error: err.message });
+      }
+      throw err;
     }
-    await persistCourseShapeChange(app, roomId, room, rebuilt.room);
-    return reply.code(201).send(roomForViewer(rebuilt.room, request.identity?.sub));
   });
 
   app.patch("/race-rooms/:roomId/checkpoints/:checkpointId", async (request, reply) => {
@@ -4072,33 +4083,28 @@ export async function raceRoomRoutes(app: FastifyInstance): Promise<void> {
       return;
     }
 
-    if (!room.course) {
-      return reply.code(404).send({ error: "Checkpoint not found" });
-    }
-    if (!room.course.checkpoints.some((checkpoint) => checkpoint.id === checkpointId)) {
-      return reply.code(404).send({ error: "Checkpoint not found" });
-    }
-
-    await loadWs2RuntimeIfNeeded(roomId);
-    const prevProjection = roomProjectionState.get(roomId);
-    if (prevProjection) {
-      const visitedIds = visitedCheckpointIdsFromStoredProjection(prevProjection);
-      if (visitedIds.has(checkpointId)) {
-        return reply.code(400).send({ error: `Cannot remove visited checkpoint: ${checkpointId}` });
+    try {
+      const updatedRoom = await persistCheckpointListChange(app, roomId, (latest) => {
+        if (!latest.course?.checkpoints.some((checkpoint) => checkpoint.id === checkpointId)) {
+          throw new CheckpointEditRefused(404, "Checkpoint not found");
+        }
+        const projection = roomProjectionState.get(roomId);
+        if (projection && visitedCheckpointIdsFromStoredProjection(projection).has(checkpointId)) {
+          throw new CheckpointEditRefused(400, `Cannot remove visited checkpoint: ${checkpointId}`);
+        }
+        const remaining = latest.course.checkpoints.filter((checkpoint) => checkpoint.id !== checkpointId);
+        if (remaining.length < 2) {
+          throw new CheckpointEditRefused(400, "Course must retain at least two checkpoints");
+        }
+        return remaining;
+      });
+      return reply.send(roomForViewer(updatedRoom, request.identity?.sub));
+    } catch (err) {
+      if (err instanceof CheckpointEditRefused) {
+        return reply.code(err.statusCode).send({ error: err.message });
       }
+      throw err;
     }
-
-    const remaining = room.course.checkpoints.filter((checkpoint) => checkpoint.id !== checkpointId);
-    if (remaining.length < 2) {
-      return reply.code(400).send({ error: "Course must retain at least two checkpoints" });
-    }
-
-    const rebuilt = rebuildRoomCourseFromCheckpoints(room, remaining);
-    if (!rebuilt.ok) {
-      return reply.code(400).send({ error: rebuilt.error });
-    }
-    await persistCourseShapeChange(app, roomId, room, rebuilt.room);
-    return reply.send(roomForViewer(rebuilt.room, request.identity?.sub));
   });
 
   app.get("/race-rooms/:roomId/map-workspace", async (request, reply) => {

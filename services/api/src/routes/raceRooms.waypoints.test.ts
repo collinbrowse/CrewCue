@@ -8,6 +8,7 @@ import {
 } from "../lib/testCourseRouteLayer.js";
 import type { RaceCourseCheckpoint, RaceRoom, WaypointTag } from "@crewcue/contracts";
 import { runInFreshProcess } from "../lib/testFreshProcess.js";
+import { setPingProjectionCommitDelayForTests, setRoomRuntimeLockWaitForTests } from "./raceRooms.js";
 
 const GOLDEN_CHECKPOINT_IDS = ["start", "aid-1", "aid-2", "aid-3", "finish"] as const;
 const RACE_START_AT = "2026-08-15T13:00:00.000Z";
@@ -898,4 +899,203 @@ test("DELETE refuses to leave fewer than two checkpoints", async () => {
   assert.deepEqual(checkpointById(after, "cp1").tags, ["water"]);
 
   await app.close();
+});
+
+type InjectedResponse = Awaited<ReturnType<TestApp["inject"]>>;
+
+/** A paid race on a four-stop course: its athlete's token, and a crew member's who joined by room code. */
+async function createRaceWithCrew(app: TestApp, slug: string) {
+  const athleteId = `athlete-${slug}`;
+  const athleteToken = app.jwt.sign(buildClaims(athleteId));
+  const crewToken = app.jwt.sign(buildClaims(`crew-${slug}`));
+  const created = await app.inject({
+    method: "POST",
+    url: "/race-rooms",
+    payload: { teamId: "team-1", athleteId, name: slug, creatorRole: "athlete" },
+    headers: { authorization: `Bearer ${athleteToken}` }
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  const roomId = (created.json() as { id: string }).id;
+  const paid = await app.inject({
+    method: "POST",
+    url: `/race-rooms/${roomId}/entitlement`,
+    payload: { status: "paid" },
+    headers: { authorization: `Bearer ${athleteToken}` }
+  });
+  assert.equal(paid.statusCode, 200, paid.body);
+  const checkpoints = [
+    { id: "start", latitude: 41.0, longitude: -71.0 },
+    { id: "aid-1", latitude: 41.01, longitude: -71.0 },
+    { id: "aid-2", latitude: 41.02, longitude: -71.0 },
+    { id: "finish", latitude: 41.03, longitude: -71.0 }
+  ];
+  const course = await app.inject({
+    method: "PUT",
+    url: `/race-rooms/${roomId}/course`,
+    payload: {
+      course: { checkpoints },
+      routeOverlayLayer: lineStringRouteOverlayForCheckpoints(checkpoints),
+      plannedPaceSecondsPerKm: 600,
+      raceStartAt: new Date(Date.now() - 60 * 60 * 1000).toISOString()
+    },
+    headers: { authorization: `Bearer ${athleteToken}` }
+  });
+  assert.equal(course.statusCode, 200, course.body);
+  const joined = await app.inject({
+    method: "POST",
+    url: "/race-rooms/join-by-code",
+    payload: { roomCode: (created.json() as RaceRoom).joinCode },
+    headers: { authorization: `Bearer ${crewToken}` }
+  });
+  assert.equal(joined.statusCode, 200, joined.body);
+  return { roomId, athleteToken, crewToken };
+}
+
+/**
+ * Send `edits` in order while the runner's ping is still being stored, so each one reads the room
+ * and then waits its turn behind that ping, and let the ping finish. Returns the edits' responses.
+ */
+async function editWhilePingIsStored(
+  app: TestApp,
+  roomId: string,
+  athleteToken: string,
+  edits: Array<() => Promise<InjectedResponse>>
+): Promise<InjectedResponse[]> {
+  let releasePing!: () => void;
+  const pingGate = new Promise<void>((resolve) => {
+    releasePing = resolve;
+  });
+  let pingHolding!: () => void;
+  const pingEntered = new Promise<void>((resolve) => {
+    pingHolding = resolve;
+  });
+  setPingProjectionCommitDelayForTests(roomId, async () => {
+    pingHolding();
+    await pingGate;
+  });
+  let queued: (() => void) | undefined;
+  setRoomRuntimeLockWaitForTests((waitingRoomId) => {
+    if (waitingRoomId === roomId) queued?.();
+  });
+  try {
+    const ping = app.inject({
+      method: "POST",
+      url: `/race-rooms/${roomId}/pings`,
+      payload: { latitude: 41.002, longitude: -71.0, recordedAt: new Date().toISOString() },
+      headers: { authorization: `Bearer ${athleteToken}` }
+    });
+    await pingEntered;
+    const responses: Array<Promise<InjectedResponse>> = [];
+    for (const edit of edits) {
+      const waiting = new Promise<void>((resolve) => {
+        queued = resolve;
+      });
+      responses.push(edit());
+      await waiting;
+    }
+    releasePing();
+    assert.equal((await ping).statusCode, 201);
+    return await Promise.all(responses);
+  } finally {
+    releasePing();
+    setPingProjectionCommitDelayForTests(roomId, undefined);
+    setRoomRuntimeLockWaitForTests(undefined);
+  }
+}
+
+test("two crew adding aid stations at the same moment both keep theirs", { timeout: 15_000 }, async () => {
+  const app = buildApp();
+  await app.ready();
+  try {
+    const { roomId, athleteToken, crewToken } = await createRaceWithCrew(app, "two-adds");
+    const add = (id: string, latitude: number, token: string) => () =>
+      app.inject({
+        method: "POST",
+        url: `/race-rooms/${roomId}/checkpoints`,
+        payload: { id, title: id, latitude, longitude: -71.0 },
+        headers: { authorization: `Bearer ${token}` }
+      });
+    const [first, second] = await editWhilePingIsStored(app, roomId, athleteToken, [
+      add("water-a", 41.005, athleteToken),
+      add("water-b", 41.015, crewToken)
+    ]);
+    assert.equal(first!.statusCode, 201, first!.body);
+    assert.equal(second!.statusCode, 201, second!.body);
+
+    const expected = ["start", "water-a", "aid-1", "water-b", "aid-2", "finish"];
+    const room = await getRoom(app, roomId, crewToken);
+    assert.deepEqual(room.course?.checkpoints.map((checkpoint) => checkpoint.id), expected);
+    assert.deepEqual(
+      (second!.json() as RaceRoom).course?.checkpoints.map((checkpoint) => checkpoint.id),
+      expected,
+      "the second phone is sent the course as saved"
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test("a planned stop saved just before another crew member adds an aid station is kept", { timeout: 15_000 }, async () => {
+  const app = buildApp();
+  await app.ready();
+  try {
+    const { roomId, athleteToken, crewToken } = await createRaceWithCrew(app, "stop-then-add");
+    const [stops, added] = await editWhilePingIsStored(app, roomId, athleteToken, [
+      () =>
+        app.inject({
+          method: "PATCH",
+          url: `/race-rooms/${roomId}/checkpoint-stops`,
+          payload: { stops: [{ checkpointId: "aid-2", plannedStopSeconds: 900 }] },
+          headers: { authorization: `Bearer ${athleteToken}` }
+        }),
+      () =>
+        app.inject({
+          method: "POST",
+          url: `/race-rooms/${roomId}/checkpoints`,
+          payload: { id: "water-a", latitude: 41.005, longitude: -71.0 },
+          headers: { authorization: `Bearer ${crewToken}` }
+        })
+    ]);
+    assert.equal(stops!.statusCode, 200, stops!.body);
+    assert.equal(added!.statusCode, 201, added!.body);
+
+    const room = await getRoom(app, roomId, crewToken);
+    assert.equal(checkpointById(room, "aid-2").plannedStopSeconds, 900);
+    checkpointById(room, "water-a");
+  } finally {
+    await app.close();
+  }
+});
+
+test("an aid station checked in just before its delete is applied is not removed", { timeout: 15_000 }, async () => {
+  const app = buildApp();
+  await app.ready();
+  try {
+    const { roomId, athleteToken, crewToken } = await createRaceWithCrew(app, "checkin-then-delete");
+    const now = Date.now();
+    const [checkIn, deleted] = await editWhilePingIsStored(app, roomId, athleteToken, [
+      () =>
+        app.inject({
+          method: "POST",
+          url: `/race-rooms/${roomId}/checkpoints/aid-1/manual-stop`,
+          payload: {
+            arrivalAt: new Date(now - 20 * 60 * 1000).toISOString(),
+            departureAt: new Date(now - 10 * 60 * 1000).toISOString()
+          },
+          headers: { authorization: `Bearer ${crewToken}` }
+        }),
+      () =>
+        app.inject({
+          method: "DELETE",
+          url: `/race-rooms/${roomId}/checkpoints/aid-1`,
+          headers: { authorization: `Bearer ${athleteToken}` }
+        })
+    ]);
+    assert.equal(checkIn!.statusCode, 200, checkIn!.body);
+    assert.equal(deleted!.statusCode, 400, deleted!.body);
+    assert.match((deleted!.json() as { error: string }).error, /visited checkpoint: aid-1/);
+    checkpointById(await getRoom(app, roomId, crewToken), "aid-1");
+  } finally {
+    await app.close();
+  }
 });
