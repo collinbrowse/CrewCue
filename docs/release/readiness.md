@@ -91,7 +91,7 @@ Ordered by what unblocks the first TestFlight build and the first Play internal-
 
 | Item | Status | Evidence | Fix |
 | --- | --- | --- | --- |
-| Auth on routes | done, with caveats | A global `preHandler` sets `request.identity` (`plugins/auth.ts`). Handlers return 401 or use `requireRoomMember` / `requireCourseEditor`. Unauthenticated routes are deliberate: `/health/*`, join-preview (rate limited), Strava OAuth redirect, push webhook (shared secret, timing-safe). | Default-deny is not enforced: a new route is open unless its handler checks. Worth a route-level `config.public` flag and a test that walks every route. |
+| Auth on routes | done, with caveats | A global `onRequest` hook sets `request.identity` (`plugins/auth.ts`). Handlers return 401 or use `requireRoomMember` / `requireCourseEditor`. Unauthenticated routes are deliberate: `/health/*`, join-preview (rate limited), Strava OAuth redirect, push webhook (shared secret, timing-safe). | Default-deny is not enforced: a new route is open unless its handler checks. Worth a route-level `config.public` flag and a test that walks every route. |
 | Dev JWT fallback | done | `lib/authEnv.ts` blocks the public secret unless `NODE_ENV` is `development` or `test` | none |
 | Rate limits, body size, headers | gap | Only join-preview is limited (`routes/raceRooms.ts`). 32 MB global body limit (`app.ts`). No helmet or CORS policy. | #565 |
 | Health checks | gap | `/health/ready` is static (`routes/health.ts`). Railway checks `/health/live`. | #566 |

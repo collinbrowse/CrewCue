@@ -45,13 +45,12 @@ declare module "fastify" {
 }
 
 /**
- * Route `onRequest` hook for routes that take large bodies: a request with no bearer token gets
- * 401 before its body is read. It only checks that the header is there; the token itself is
- * still verified by the auth plugin's `preHandler` hook, after the body is parsed.
+ * Route `onRequest` hook for routes that take large bodies: a request that isn't signed in gets
+ * 401 before its body is read. The auth plugin's app-wide `onRequest` hook has already verified
+ * the token and set `request.identity`.
  */
-export async function requireBearerBeforeBody(request: FastifyRequest, reply: FastifyReply): Promise<void> {
-  const header = request.headers.authorization;
-  if (typeof header !== "string" || !/^Bearer\s+\S/i.test(header.trim())) {
+export async function requireIdentityBeforeBody(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  if (!request.identity) {
     await reply.code(401).send({ error: "Unauthorized" });
   }
 }
@@ -63,7 +62,7 @@ export async function requireBearerBeforeBody(request: FastifyRequest, reply: Fa
 export function largeBodyRoute(bodyLimit: number, bodyTooLarge: BodyTooLargeReply = BODY_TOO_LARGE) {
   return {
     bodyLimit,
-    onRequest: requireBearerBeforeBody,
+    onRequest: requireIdentityBeforeBody,
     config: { bodyTooLarge }
   };
 }
