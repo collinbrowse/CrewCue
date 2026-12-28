@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { buildApp } from "../app.js";
 import { DEFAULT_BODY_LIMIT_BYTES, GPX_JSON_BODY_LIMIT_BYTES } from "../lib/bodyLimits.js";
 import { MAX_GPX_XML_CHARS } from "../lib/gpxLimits.js";
@@ -224,5 +226,57 @@ test("room code failures share one budget per account (per address when signed o
     for (let i = 1; i < JOIN_CODE_FAILURE_BUDGET.perSubject; i += 1) await recordJoinCodeFailure("ip:127.0.0.1");
     assert.equal((await preview()).statusCode, 429);
     await resetJoinCodeBudgetForTests();
+  });
+});
+
+/** Sends headers that announce a body but never sends it. Resolves with the status, or "waiting". */
+function statusBeforeBody(port: number, method: string, path: string, token: string): Promise<number | "waiting"> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({
+      host: "127.0.0.1",
+      port,
+      method,
+      path,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "content-length": 512 * 1024 }
+    });
+    const finish = (result: number | "waiting") => {
+      clearTimeout(timer);
+      req.destroy();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish("waiting"), 1_000);
+    req.on("response", (response) => {
+      response.resume();
+      finish(response.statusCode ?? 0);
+    });
+    // Destroying the request after the answer can still raise a socket error; the promise is settled by then.
+    req.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    req.flushHeaders();
+  });
+}
+
+test("file routes check the session before they read the body", async () => {
+  await withApp(async (app) => {
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const { port } = app.server.address() as AddressInfo;
+    const routes: Array<[string, string]> = [
+      ["POST", "/activity-history/gpx"],
+      ["POST", "/activity-history/file"],
+      ["POST", "/activity-history/preview"],
+      ["POST", "/activity-history/archive"],
+      ["POST", "/activity-history/upload?mode=preview"],
+      ["POST", "/race-rooms/some-room/course/gpx-preview"],
+      ["PUT", "/race-rooms/some-room/course"],
+      ["PUT", "/race-rooms/some-room/map-workspace"],
+      ["POST", "/chat/rooms/some-room/photos"]
+    ];
+    const answers = await Promise.all(routes.map(([method, path]) => statusBeforeBody(port, method, path, "not-a-session")));
+    assert.deepEqual(answers, routes.map(() => 401));
+    // A signed-in caller's body is still read: no answer until it arrives.
+    const signedIn = tokenFor(app, `limits-session-${randomUUID()}`);
+    assert.equal(await statusBeforeBody(port, "POST", "/activity-history/gpx", signedIn), "waiting");
   });
 });

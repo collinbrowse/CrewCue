@@ -32,7 +32,8 @@ export const authPlugin = fp(async (app) => {
 
   app.decorateRequest("identity", undefined);
 
-  app.addHook("preHandler", async (request) => {
+  // Before the body is read, so routes that take large files can refuse a caller first (bodyLimits.ts).
+  app.addHook("onRequest", async (request) => {
     if (request.url.startsWith("/health")) {
       return;
     }
