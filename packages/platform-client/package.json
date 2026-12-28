@@ -12,7 +12,7 @@
     "test": "tsx --test --test-concurrency=2 src/*.test.ts"
   },
   "devDependencies": {
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3"
   }
 }
