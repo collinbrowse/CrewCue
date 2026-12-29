@@ -555,7 +555,14 @@ public actor OutboxStore: UserDataStore {
         }
         switch resolution.status {
         case "accepted":
-            current.remove(at: index)
+            let superseded = Self.olderCheckIns(before: index, in: current)
+            for older in superseded.reversed() {
+                if let reported = report.pending.firstIndex(of: current[older].id) {
+                    report.pending.remove(at: reported)
+                }
+                current.remove(at: older)
+            }
+            current.remove(at: index - superseded.count)
             report.accepted.append(operation.id)
         case "dropped":
             current.remove(at: index)
@@ -568,6 +575,19 @@ public actor OutboxStore: UserDataStore {
             return
         }
         try save(current)
+    }
+
+    /// Pending check-ins queued before the one at `index` for the same aid station. The server keeps
+    /// the last one it receives, so once a newer check-in lands, resending an older one that failed
+    /// would replace it.
+    private nonisolated static func olderCheckIns(before index: Int, in operations: [StoredOperation]) -> [Int] {
+        let newer = operations[index]
+        guard newer.type == "check-in", let checkpoint = checkpointId(in: newer.payloadJSON) else { return [] }
+        return operations[..<index].indices.filter {
+            let older = operations[$0]
+            return older.type == "check-in" && older.status == "pending" && older.roomId == newer.roomId
+                && checkpointId(in: older.payloadJSON) == checkpoint
+        }
     }
 
     /// Pending pings grouped by room, oldest first, split into server-sized batches.
