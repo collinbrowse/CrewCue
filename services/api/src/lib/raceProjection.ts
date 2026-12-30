@@ -526,11 +526,33 @@ export function recomputeRaceProjection(params: {
     (previous?.lastProgressMeters ?? 0) +
     (Number.isFinite(secondsSincePreviousPing) ? secondsSincePreviousPing : 0) *
       Math.max(previous?.rollingMovingSpeedMps ?? 0, 1000 / plannedPaceSecondsPerKm);
-  const alongRoute = geodesicProjectPointToPolylineNearProgress(
-    routeMetricPoints,
-    { latitude: ping.latitude, longitude: ping.longitude },
-    Math.min(courseLengthMeters, Math.max(0, expectedProgressMeters))
-  );
+  const expectedOnCourseMeters = Math.min(courseLengthMeters, Math.max(0, expectedProgressMeters));
+  const pingPoint = { latitude: ping.latitude, longitude: ping.longitude };
+  let alongRoute = geodesicProjectPointToPolylineNearProgress(routeMetricPoints, pingPoint, expectedOnCourseMeters);
+  // Around the start line of a course that finishes there, the first and last stretches can both be
+  // tens of metres from the runner, and the nearest one may be the wrong end of the race: the
+  // corral is on the finishing straight, and a finisher walks on up the first one. When the
+  // nearest point is at the other end from the runner, follow the stretch they are on instead.
+  const startCheckpoint = course.checkpoints[0]!;
+  if (isPingInsideRadius(startCheckpoint, ping, startCheckpoint)) {
+    const halfway = courseLengthMeters / 2;
+    const jumpsToFinish = alongRoute.progressMeters > halfway && expectedOnCourseMeters < halfway;
+    // Judged on where the runner was, not on the time since: a long hold at the start is not a race run.
+    // Nor is a late runner walking in along the finishing straight, who reads as nearly done minutes
+    // into the race: nobody is past halfway sooner than twice plan pace would get them there.
+    const secondsSinceStart = (recordedAtMs - activatedAtMs) / 1000;
+    const canBePastHalfway = secondsSinceStart * 2 * (1000 / plannedPaceSecondsPerKm) >= halfway;
+    const fallsBackToStart =
+      canBePastHalfway && alongRoute.progressMeters < halfway && (previous?.lastProgressMeters ?? 0) > halfway;
+    if (jumpsToFinish || fallsBackToStart) {
+      alongRoute = geodesicProjectPointToPolylineNearProgress(
+        routeMetricPoints,
+        pingPoint,
+        expectedOnCourseMeters,
+        checkpointRadiusMeters(startCheckpoint)
+      );
+    }
+  }
   const progressMeters = Math.min(
     courseLengthMeters,
     Math.max(0, Math.min(alongRoute.progressMeters, alongRoute.courseLengthMeters))

@@ -148,6 +148,128 @@ test("a runner at the start line of a loop course is at the start, not the finis
   await app.close();
 });
 
+test("a runner waiting in the corral behind a loop's start line has not run the race", async () => {
+  const app = buildApp();
+  await app.ready();
+  const athlete = app.jwt.sign(claims("runner"));
+  const startMs = Date.now() - 60 * 60_000;
+  const roomId = await createRoomWithCourse(app, athlete, {
+    checkpoints: LOOP_CHECKPOINTS,
+    route: LOOP_ROUTE,
+    raceStartAt: new Date(startMs).toISOString()
+  });
+
+  // The gun has gone, and the runner is still shuffling up, about 30 m behind the line. The
+  // finishing straight runs through the corral, so it is the nearest part of the route.
+  const corral = await batch(app, roomId, athlete, [
+    { latitude: 42.0, longitude: -69.99964, recordedAtMs: startMs + 60_000 }
+  ]);
+  assert.ok(
+    corral.progressMeters < 100,
+    `in the corral, near 0 of ${Math.round(corral.courseLengthMeters)} m, got ${Math.round(corral.progressMeters)} m`
+  );
+  assert.ok((await latestProgress(app, roomId, athlete)) < 100, "crew read the same progress");
+
+  await app.close();
+});
+
+test("a loop runner who set off from the corral has every aid station still ahead", async () => {
+  const app = buildApp();
+  await app.ready();
+  const athlete = app.jwt.sign(claims("runner"));
+  const startMs = Date.now() - 60 * 60_000;
+  const roomId = await createRoomWithCourse(app, athlete, {
+    checkpoints: LOOP_CHECKPOINTS,
+    route: LOOP_ROUTE,
+    raceStartAt: new Date(startMs).toISOString()
+  });
+
+  // 30 m behind the line after the gun, then 550 m up the first straight.
+  const running = await batch(app, roomId, athlete, [
+    { latitude: 42.0, longitude: -69.99964, recordedAtMs: startMs + 60_000 },
+    { latitude: 42.005, longitude: -70.0, recordedAtMs: startMs + 6 * 60_000 }
+  ]);
+  assert.equal(split(running, "aid-ne").crossedAtRecordedAt, null, "the aid station is still ahead");
+  assert.equal(running.finishCrossed, false, "the race is not finished");
+
+  await app.close();
+});
+
+test("a runner standing just past a loop's finish line has finished, not gone back to the start", async () => {
+  const app = buildApp();
+  await app.ready();
+  const athlete = app.jwt.sign(claims("runner"));
+  const startMs = Date.now() - 60 * 60_000;
+  const roomId = await createRoomWithCourse(app, athlete, {
+    checkpoints: LOOP_CHECKPOINTS,
+    route: LOOP_ROUTE,
+    raceStartAt: new Date(startMs).toISOString()
+  });
+
+  // The last ping lands 30 m past the line, up the first straight.
+  const lap: Point[] = [LOOP_START, LOOP_NW, LOOP_NE, LOOP_SE, { latitude: 42.00027, longitude: -70.0 }];
+  const projection = await batch(
+    app,
+    roomId,
+    athlete,
+    lap.map((p, i) => ({ ...p, recordedAtMs: startMs + 60_000 + i * 8 * 60_000 }))
+  );
+  assert.ok(
+    projection.progressMeters > projection.courseLengthMeters - 100,
+    `at the finish, ${Math.round(projection.courseLengthMeters)} m, got ${Math.round(projection.progressMeters)} m`
+  );
+  assert.equal(projection.finishCrossed, true, "the finish is crossed");
+
+  await app.close();
+});
+
+test("a late runner who walks in along a loop's finishing straight has not finished at the start line", async () => {
+  const app = buildApp();
+  await app.ready();
+  const athlete = app.jwt.sign(claims("runner"));
+  const startMs = Date.now() - 60 * 60_000;
+  const roomId = await createRoomWithCourse(app, athlete, {
+    checkpoints: LOOP_CHECKPOINTS,
+    route: LOOP_ROUTE,
+    raceStartAt: new Date(startMs).toISOString()
+  });
+
+  // The first ping after the gun is 300 m back along the finishing straight, so it reads as nearly
+  // done. Minutes into the race that cannot be true, so the start line must put it right.
+  const projection = await batch(app, roomId, athlete, [
+    { latitude: 42.0, longitude: -69.99637, recordedAtMs: startMs + 60_000 },
+    { latitude: 42.0, longitude: -69.99964, recordedAtMs: startMs + 4 * 60_000 },
+    { latitude: 42.00027, longitude: -70.0, recordedAtMs: startMs + 5 * 60_000 }
+  ]);
+  assert.equal(projection.finishCrossed, false, "the race is not finished");
+  assert.ok(projection.progressMeters < 100, `at the start, got ${Math.round(projection.progressMeters)} m`);
+
+  await app.close();
+});
+
+test("a runner still at a loop's start line hours after the start has not finished", async () => {
+  const app = buildApp();
+  await app.ready();
+  const athlete = app.jwt.sign(claims("runner"));
+  const startMs = Date.now() - 4 * 60 * 60_000;
+  const roomId = await createRoomWithCourse(app, athlete, {
+    checkpoints: LOOP_CHECKPOINTS,
+    route: LOOP_ROUTE,
+    raceStartAt: new Date(startMs).toISOString()
+  });
+
+  // A long hold: two pings three hours apart, both 30 m up the first straight.
+  const held: Point = { latitude: 42.00027, longitude: -70.0 };
+  const projection = await batch(app, roomId, athlete, [
+    { ...held, recordedAtMs: startMs + 60_000 },
+    { ...held, recordedAtMs: startMs + 3 * 60 * 60_000 }
+  ]);
+  assert.ok(projection.progressMeters < 100, `at the start, got ${Math.round(projection.progressMeters)} m`);
+  assert.equal(projection.finishCrossed, false, "the race is not finished");
+
+  await app.close();
+});
+
 test("a runner who goes all the way round a loop course finishes at the finish", async () => {
   const app = buildApp();
   await app.ready();
