@@ -149,12 +149,14 @@ const SAME_STRETCH_METERS = 100;
  * once (a loop that finishes at its start, an out-and-back, a lollipop). Where the fix is on
  * ground the route covers more than once, take the stretch whose arc length is closest to
  * `expectedProgressMeters`, the runner's last progress plus what they have likely covered since.
- * Any other fix gets the plain nearest point, whatever was expected.
+ * Any other fix gets the plain nearest point, whatever was expected. `sameGroundMeters` widens
+ * what counts as the same ground, for a caller that knows the plain nearest point is wrong.
  */
 export function geodesicProjectPointToPolylineNearProgress(
   points: CourseMetricPoint[],
   target: Pick<CourseMetricPoint, "latitude" | "longitude">,
-  expectedProgressMeters: number
+  expectedProgressMeters: number,
+  sameGroundMeters: number = SAME_GROUND_TOLERANCE_METERS
 ): ProjectedCoursePoint {
   const nearest = geodesicProjectPointToPolyline(points, target);
   const canonical = validPolyline(points);
@@ -202,7 +204,7 @@ export function geodesicProjectPointToPolylineNearProgress(
     return (
       c.distanceMeters <= before &&
       c.distanceMeters <= after &&
-      c.distanceMeters <= nearestMeters + SAME_GROUND_TOLERANCE_METERS
+      c.distanceMeters <= nearestMeters + sameGroundMeters
     );
   });
   const offExpected = (c: { progressMeters: number }) => Math.abs(c.progressMeters - expectedProgressMeters);
