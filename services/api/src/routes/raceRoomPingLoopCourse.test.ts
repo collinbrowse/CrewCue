@@ -223,6 +223,30 @@ test("a runner standing just past a loop's finish line has finished, not gone ba
   await app.close();
 });
 
+test("a late runner who walks in along a loop's finishing straight has not finished at the start line", async () => {
+  const app = buildApp();
+  await app.ready();
+  const athlete = app.jwt.sign(claims("runner"));
+  const startMs = Date.now() - 60 * 60_000;
+  const roomId = await createRoomWithCourse(app, athlete, {
+    checkpoints: LOOP_CHECKPOINTS,
+    route: LOOP_ROUTE,
+    raceStartAt: new Date(startMs).toISOString()
+  });
+
+  // The first ping after the gun is 300 m back along the finishing straight, so it reads as nearly
+  // done. Minutes into the race that cannot be true, so the start line must put it right.
+  const projection = await batch(app, roomId, athlete, [
+    { latitude: 42.0, longitude: -69.99637, recordedAtMs: startMs + 60_000 },
+    { latitude: 42.0, longitude: -69.99964, recordedAtMs: startMs + 4 * 60_000 },
+    { latitude: 42.00027, longitude: -70.0, recordedAtMs: startMs + 5 * 60_000 }
+  ]);
+  assert.equal(projection.finishCrossed, false, "the race is not finished");
+  assert.ok(projection.progressMeters < 100, `at the start, got ${Math.round(projection.progressMeters)} m`);
+
+  await app.close();
+});
+
 test("a runner still at a loop's start line hours after the start has not finished", async () => {
   const app = buildApp();
   await app.ready();

@@ -538,7 +538,12 @@ export function recomputeRaceProjection(params: {
     const halfway = courseLengthMeters / 2;
     const jumpsToFinish = alongRoute.progressMeters > halfway && expectedOnCourseMeters < halfway;
     // Judged on where the runner was, not on the time since: a long hold at the start is not a race run.
-    const fallsBackToStart = alongRoute.progressMeters < halfway && (previous?.lastProgressMeters ?? 0) > halfway;
+    // Nor is a late runner walking in along the finishing straight, who reads as nearly done minutes
+    // into the race: nobody is past halfway sooner than twice plan pace would get them there.
+    const secondsSinceStart = (recordedAtMs - activatedAtMs) / 1000;
+    const canBePastHalfway = secondsSinceStart * 2 * (1000 / plannedPaceSecondsPerKm) >= halfway;
+    const fallsBackToStart =
+      canBePastHalfway && alongRoute.progressMeters < halfway && (previous?.lastProgressMeters ?? 0) > halfway;
     if (jumpsToFinish || fallsBackToStart) {
       alongRoute = geodesicProjectPointToPolylineNearProgress(
         routeMetricPoints,
