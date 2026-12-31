@@ -10,7 +10,7 @@ import { chatRoomWaiterCount } from "../lib/chatLive.js";
 import { resetChatPushTransport, setChatPushTransport, type ChatPushDispatchInput } from "../lib/chatPushDispatch.js";
 import { _settleChatPushForTests } from "./chatRoutes.js";
 import { runChatRetentionPass } from "../lib/chatRetention.js";
-import { chatPhotoStore } from "../lib/chatPhotoStore.js";
+import { bucketChatPhotoStore, chatPhotoStore, setChatPhotoStoreForTests } from "../lib/chatPhotoStore.js";
 import { sweepUnattachedChatPhotos } from "../lib/chatPhotoSweep.js";
 import { getRoomPersistenceMode } from "../lib/roomPersistence.js";
 import { runInFreshProcess } from "../lib/testFreshProcess.js";
@@ -710,6 +710,92 @@ test("chat photos no message attached within a day are swept from storage; attac
     assert.ok(photo);
     assert.equal((await app.inject({ method: "GET", url: photo.url })).statusCode, 200);
   });
+});
+
+/** A bucket whose next requests of a method answer the queued statuses before it works normally. */
+function flakyBucket() {
+  const objects = new Map<string, { contentType: string; byteSize: number }>();
+  const failures: Array<{ method: string; status: number }> = [];
+  const store = bucketChatPhotoStore(
+    { bucket: "b", endpoint: "https://bucket.test", accessKeyId: "id", secretAccessKey: "s", region: "auto", urlStyle: "path" },
+    async (url, init) => {
+      const answer = (status: number, headers: Record<string, string> = {}) => ({
+        ok: status >= 200 && status < 300,
+        status,
+        headers: { get: (name: string) => headers[name] ?? null }
+      });
+      const failing = failures.findIndex((f) => f.method === init.method);
+      if (failing >= 0) return answer(failures.splice(failing, 1)[0]!.status);
+      const key = new URL(url).pathname;
+      if (init.method === "PUT") {
+        objects.set(key, { contentType: init.headers?.["content-type"] ?? "", byteSize: init.body?.length ?? 0 });
+        return answer(200);
+      }
+      if (init.method === "DELETE") {
+        objects.delete(key);
+        return answer(204);
+      }
+      const held = objects.get(key);
+      return held
+        ? answer(200, { "content-type": held.contentType, "content-length": String(held.byteSize) })
+        : answer(404);
+    }
+  );
+  return { store, objects, failNext: (method: string, status: number) => failures.push({ method, status }) };
+}
+
+test("chat messages: a photo message sent while the photo store is briefly down is delivered on the phone's retry", async () => {
+  const bucket = flakyBucket();
+  setChatPhotoStoreForTests(bucket.store);
+  try {
+    await withApp(async (app) => {
+      const owner = app.jwt.sign(claims("owner-flaky"));
+      const roomId = await createRoom(app, owner, "owner-flaky");
+      const { photoKey } = (await uploadPhoto(app, owner, roomId, JPEG_BYTES, "image/jpeg")).json() as ChatPhotoUploadResponse;
+      const message = { clientMessageId: "photo-1", text: "He is at mile 60, needs shoes", photoKey };
+      for (const status of [503, 429]) {
+        bucket.failNext("HEAD", status);
+        const refused = await send(app, owner, roomId, message);
+        // The outbox drops a message on 400/403/404/413/415 and retries it on a 5xx.
+        assert.equal(refused.statusCode, 502, `photo store answered ${status}: ${refused.body}`);
+      }
+
+      assert.equal((await send(app, owner, roomId, message)).statusCode, 201);
+      const page = (await list(app, owner, roomId)).json() as ChatMessagePage;
+      assert.deepEqual(page.messages.map((m) => m.text), ["He is at mile 60, needs shoes"]);
+      assert.equal(page.messages[0]?.photo?.contentType, "image/jpeg");
+
+      const missing = await send(app, owner, roomId, {
+        clientMessageId: "photo-2",
+        photoKey: photoKey.replace(/[0-9a-f-]{36}\.jpg$/, "00000000-0000-0000-0000-000000000000.jpg")
+      });
+      assert.equal(missing.statusCode, 400, "a photo the store does not hold is still refused for good");
+    });
+  } finally {
+    setChatPhotoStoreForTests(undefined);
+  }
+});
+
+test("chat photo sweep: a photo the store could not delete or check stays listed, and the next pass deletes it", async () => {
+  const bucket = flakyBucket();
+  setChatPhotoStoreForTests(bucket.store);
+  try {
+    await withApp(async (app) => {
+      const owner = app.jwt.sign(claims("owner-flaky-sweep"));
+      const roomId = await createRoom(app, owner, "owner-flaky-sweep");
+      assert.equal((await uploadPhoto(app, owner, roomId, JPEG_BYTES, "image/jpeg")).statusCode, 201);
+      assert.equal((await uploadPhoto(app, owner, roomId, JPEG_BYTES, "image/jpeg")).statusCode, 201);
+      const later = new Date(Date.now() + 25 * HOUR_MS);
+      bucket.failNext("DELETE", 503);
+      bucket.failNext("HEAD", 503);
+      await sweepUnattachedChatPhotos(later);
+      assert.equal(bucket.objects.size, 1, "the other photo is still swept in the same pass");
+      await sweepUnattachedChatPhotos(later);
+      assert.equal(bucket.objects.size, 0, "the photo is deleted on the next pass, not left in the bucket for good");
+    });
+  } finally {
+    setChatPhotoStoreForTests(undefined);
+  }
 });
 
 test("chat retention deletes a finished room's messages and photos", async () => {

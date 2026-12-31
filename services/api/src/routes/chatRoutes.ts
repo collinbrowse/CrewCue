@@ -358,7 +358,13 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
       if (!chatPhotoKeyBelongsTo(photoKey, roomId, userId)) {
         return reply.code(400).send({ error: "Unknown photo" });
       }
-      photo = await store.stat(photoKey);
+      try {
+        photo = await store.stat(photoKey);
+      } catch (err) {
+        // Not a 4xx: the phone's outbox drops a message for good on those and retries this one.
+        request.log.error({ err, roomId }, "chat_photo_check_failed");
+        return reply.code(502).send({ error: "Couldn't check the photo" });
+      }
       if (!photo) return reply.code(400).send({ error: "Unknown photo" });
     }
     const { message, duplicate } = await insertChatMessage({

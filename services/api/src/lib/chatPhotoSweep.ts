@@ -23,7 +23,13 @@ export async function sweepUnattachedChatPhotos(now: Date = new Date()): Promise
     // The memory store counts only keys it held; the bucket counts a 404 as deleted. Either way a
     // key the store no longer holds is gone, so drop its row unless the delete itself failed.
     const removed = await store.delete([key]);
-    const gone = removed === 1 || (await store.stat(key)) === undefined;
+    // A store that can't answer (stat throws) keeps the row, and the pass goes on to the next key.
+    const gone =
+      removed === 1 ||
+      (await store.stat(key).then(
+        (photo) => photo === undefined,
+        () => false
+      ));
     if (!gone) continue;
     await forgetChatPhotoUpload(key);
     if (removed === 1) deleted += 1;

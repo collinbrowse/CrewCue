@@ -47,7 +47,10 @@ export interface ChatPhotoStore {
   put(key: string, bytes: Buffer, contentType: string): Promise<void>;
   /** A URL the client can GET without auth headers. Relative (API path) for the memory store. */
   url(key: string): string;
-  /** Type and size of a stored photo, or undefined when the key holds nothing. */
+  /**
+   * Type and size of a stored photo, or undefined when the key holds nothing. Throws when the
+   * store can't say right now (429, 5xx, network), so an outage never reads as a missing photo.
+   */
   stat(key: string): Promise<{ contentType: string; byteSize: number } | undefined>;
   delete(keys: readonly string[]): Promise<number>;
 }
@@ -90,6 +93,7 @@ export function bucketChatPhotoStore(config: S3BucketConfig, fetchImpl: FetchLik
     },
     async stat(key) {
       const res = await fetchImpl(presignS3Url(config, "HEAD", key, 300), { method: "HEAD" });
+      if (res.status === 429 || res.status >= 500) throw new Error(`chat photo check failed with ${res.status}`);
       if (!res.ok) return undefined;
       return {
         contentType: res.headers.get("content-type") ?? "image/jpeg",
