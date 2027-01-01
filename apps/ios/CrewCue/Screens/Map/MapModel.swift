@@ -958,7 +958,7 @@ final class MapModel {
             track: track.points
         )
         readout = RaceDayReadouts.withLive(
-            RaceDayReadouts.make(sheet: schedule, checkpoints: courseCheckpoints, runner: runner, now: now),
+            RaceDayReadouts.make(sheet: schedule, checkpoints: courseCheckpoints, runner: runner, now: now, live: live),
             live: live
         )
         aidPages = projection.pages

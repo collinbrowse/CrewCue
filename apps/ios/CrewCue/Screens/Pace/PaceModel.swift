@@ -777,7 +777,7 @@ final class PaceModel {
 
     func readout(runner: RunnerProgress, live: LiveProjection? = nil) -> RaceDayReadout {
         RaceDayReadouts.withLive(
-            RaceDayReadouts.make(sheet: loadedSheet, checkpoints: aidCheckpoints, runner: runner, now: client.graph.clock.now()),
+            RaceDayReadouts.make(sheet: loadedSheet, checkpoints: aidCheckpoints, runner: runner, now: client.graph.clock.now(), live: live),
             live: live
         )
     }
