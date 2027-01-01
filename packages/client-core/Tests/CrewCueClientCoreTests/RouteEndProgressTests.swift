@@ -93,6 +93,16 @@ private func crewPhone(
     #expect(done.readout["status"] as? String == "onTrack", "a finished runner isn't running late")
 }
 
+@Test func aRunnerWhoFinishedALittleShortOfTheRouteEndIsAt100Percent() async throws {
+    // The server counts the finish from 1% short, and the phone stops tracking there: no later ping
+    // moves the runner on, so 99% would stay up after the race.
+    let done = try await crewPhone(progress: 49_500, elapsed: 18_000, finished: true).readout
+    #expect(done["percentLabel"] as? String == "100%")
+    #expect(done["progressFraction"] as? Double == 1)
+    let almost = try await crewPhone(progress: 49_400, elapsed: 18_000).readout
+    #expect(almost["percentLabel"] as? String == "99%", "not finished until the server says so")
+}
+
 @Test func aCourseWithAFinishWaypointReadsAsBefore() async throws {
     let named = try await crewPhone(progress: 40_000, elapsed: 14_400, finishWaypoint: true)
     #expect(named.readout["percentLabel"] as? String == "80%")

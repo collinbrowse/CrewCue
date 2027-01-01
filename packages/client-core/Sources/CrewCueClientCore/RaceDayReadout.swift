@@ -343,7 +343,10 @@ public enum RaceDayReadouts {
     ) -> RaceDayReadout {
         let progress = progressMeters.isFinite ? max(0, progressMeters) : 0
         let total = max(totalMeters(checkpoints), live?.routeEndMeters ?? 0)
-        let fraction = total > 0 ? min(1, progress / total) : 0
+        // The server counts the finish from a little short of the route's end, and tracking stops
+        // there: the race is complete wherever the last ping fell.
+        let finishedAtRouteEnd = live?.routeEndMeters != nil && live?.finishCrossed == true
+        let fraction = total > 0 ? (finishedAtRouteEnd ? 1 : min(1, progress / total)) : 0
         let start = sheet.flatMap { ScheduleFormat.parseISO8601($0.raceStartAt) }
         let elapsed = start.map { now.timeIntervalSince($0) }.flatMap { $0 > 0 ? $0 : nil }
         let status = status(sheet: sheet, checkpoints: checkpoints, progressMeters: progress, now: now, live: live)
