@@ -194,6 +194,9 @@ public struct LiveProjection: Equatable, Sendable {
     /// The server marked the projection `degraded` (its last ping is older than the stale threshold).
     public var degraded: Bool
     public var finishCrossed: Bool
+    /// The course length (m) when the finish is the route's end: a course with no finish waypoint,
+    /// whose last checkpoint is an aid station short of it. Nil when a checkpoint is the finish.
+    public var routeEndMeters: Double?
 
     public init(
         asOfRecordedAt: Date,
@@ -202,7 +205,8 @@ public struct LiveProjection: Equatable, Sendable {
         arrivalWindows: [String: ClosedRange<Date>] = [:],
         finishWindow: ClosedRange<Date>? = nil,
         degraded: Bool,
-        finishCrossed: Bool
+        finishCrossed: Bool,
+        routeEndMeters: Double? = nil
     ) {
         self.asOfRecordedAt = asOfRecordedAt
         self.finishEtaAt = finishEtaAt
@@ -211,6 +215,7 @@ public struct LiveProjection: Equatable, Sendable {
         self.finishWindow = finishWindow
         self.degraded = degraded
         self.finishCrossed = finishCrossed
+        self.routeEndMeters = routeEndMeters
     }
 
     /// The server's pre-race placeholder projection (no athlete ping yet) uses this ping id.
@@ -262,7 +267,9 @@ public struct LiveProjection: Equatable, Sendable {
             finishWindow: finishWindow,
             degraded: timeliness?.projectionConfidence == "degraded",
             finishCrossed: core.finishCrossed
-                ?? (core.checkpointSplits.count > 1 && finish?.crossedAtRecordedAt != nil)
+                ?? (core.checkpointSplits.count > 1 && finish?.crossedAtRecordedAt != nil),
+            routeEndMeters: serverNamesFinish && core.finishCheckpointId == nil
+                && core.courseLengthMeters.isFinite && core.courseLengthMeters > 0 ? core.courseLengthMeters : nil
         )
     }
 }

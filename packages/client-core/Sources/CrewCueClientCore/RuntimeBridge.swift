@@ -526,14 +526,16 @@ enum RuntimeCall {
 
     private static func readoutPayload(sheet: CrewScheduleSheet?, request: [String: Any]) -> [String: Any] {
         let checkpoints = aidCheckpoints(request["checkpoints"])
+        let live = requestLive(request)
         let readout = RaceDayReadouts.withLive(
             RaceDayReadouts.make(
                 sheet: sheet,
                 checkpoints: checkpoints,
                 runner: requestRunner(request),
-                now: requestNow(request)
+                now: requestNow(request),
+                live: live
             ),
-            live: requestLive(request)
+            live: live
         )
         var row: [String: Any] = [
             "status": readout.status.rawValue,

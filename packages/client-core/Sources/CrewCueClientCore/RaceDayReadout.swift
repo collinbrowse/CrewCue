@@ -306,12 +306,15 @@ public enum RaceDayReadouts {
 
     /// Readouts from the athlete's latest ping. A stale ping keeps its position but drops the
     /// on-track call, because the runner may have moved on since. A pre-start (test) ping puts the
-    /// runner at the start and makes no on-track call: the race has not begun.
+    /// runner at the start and makes no on-track call: the race has not begun. `live` says where the
+    /// finish is on a course with no finish waypoint (`LiveProjection.routeEndMeters`); its ETAs
+    /// come in with `withLive`.
     public static func make(
         sheet: CrewScheduleSheet?,
         checkpoints: [AidStationCheckpoint],
         runner: RunnerProgress,
-        now: Date
+        now: Date,
+        live: LiveProjection? = nil
     ) -> RaceDayReadout {
         let state = runner.state(now: now)
         var readout = make(
@@ -319,7 +322,8 @@ public enum RaceDayReadouts {
             checkpoints: checkpoints,
             progressMeters: runner.progressMeters(checkpoints: checkpoints),
             now: now,
-            lastPingAt: runner.ping?.recordedAt
+            lastPingAt: runner.ping?.recordedAt,
+            live: live
         )
         readout.pingState = state
         if state != .live || runner.ping?.preStart == true {
@@ -334,14 +338,15 @@ public enum RaceDayReadouts {
         checkpoints: [AidStationCheckpoint],
         progressMeters: Double,
         now: Date,
-        lastPingAt: Date?
+        lastPingAt: Date?,
+        live: LiveProjection? = nil
     ) -> RaceDayReadout {
         let progress = progressMeters.isFinite ? max(0, progressMeters) : 0
-        let total = totalMeters(checkpoints)
+        let total = max(totalMeters(checkpoints), live?.routeEndMeters ?? 0)
         let fraction = total > 0 ? min(1, progress / total) : 0
         let start = sheet.flatMap { ScheduleFormat.parseISO8601($0.raceStartAt) }
         let elapsed = start.map { now.timeIntervalSince($0) }.flatMap { $0 > 0 ? $0 : nil }
-        let status = status(sheet: sheet, checkpoints: checkpoints, progressMeters: progress, now: now)
+        let status = status(sheet: sheet, checkpoints: checkpoints, progressMeters: progress, now: now, live: live)
         let totalMiles = total / metersPerMile
         let currentMiles = progress / metersPerMile
         // Progress is as of the ping, so pace divides by the time the ping was taken, not now.
@@ -389,9 +394,15 @@ public enum RaceDayReadouts {
         return ids.enumerated().map { offset, id in
             let checkpoint = byID[id]
             let stop = stopByID[id]
-            let distance = checkpoint?.distanceMetersFromStart.flatMap { $0.isFinite ? $0 : nil }
+            let atRouteEnd = checkpoint == nil && offset == ids.count - 1 && live?.routeEndMeters != nil
+            let distance = atRouteEnd
+                ? live?.routeEndMeters
+                : checkpoint?.distanceMetersFromStart.flatMap { $0.isFinite ? $0 : nil }
             let state: CheckpointState
-            if progress > 5, let distance, distance <= progress + 5 {
+            if atRouteEnd && live?.finishCrossed == true {
+                // The server's word: it counts the finish from a little short of the route's end.
+                state = .done
+            } else if progress > 5, let distance, distance <= progress + 5 {
                 state = .done
             } else if currentAssigned == false {
                 state = .current
@@ -507,13 +518,20 @@ public enum RaceDayReadouts {
         sheet: CrewScheduleSheet?,
         checkpoints: [AidStationCheckpoint],
         progressMeters: Double,
-        now: Date
+        now: Date,
+        live: LiveProjection?
     ) -> (status: TrackStatus, label: String) {
         guard let sheet, sheet.stops.isEmpty == false else { return (.unknown, "") }
-        let distances = Dictionary(checkpoints.compactMap { checkpoint -> (String, Double)? in
+        var distances = Dictionary(checkpoints.compactMap { checkpoint -> (String, Double)? in
             guard let distance = checkpoint.distanceMetersFromStart, distance.isFinite else { return nil }
             return (checkpoint.id, distance)
         }, uniquingKeysWith: { first, _ in first })
+        // The schedule's finish row at the route's end names no checkpoint. Once the server says the
+        // runner finished, it is behind them wherever the last ping fell.
+        if let end = live?.routeEndMeters, let last = sheet.stops.last,
+           !checkpoints.contains(where: { $0.id == last.checkpointId }) {
+            distances[last.checkpointId] = live?.finishCrossed == true ? min(end, progressMeters) : end
+        }
         let timed = sheet.stops.compactMap { stop -> (distance: Double, arrival: Date)? in
             guard let distance = distances[stop.checkpointId],
                   let arrival = ScheduleFormat.parseISO8601(stop.clockArrivalAt) else { return nil }
